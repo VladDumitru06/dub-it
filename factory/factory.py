@@ -161,7 +161,8 @@ def process(vid, chain, work, rep):
         checks = {key: w[key] for key in ('leak', 'heard', 'sep', 'overlap', 'speech', 'conf', 'share', 'changes', 'score', 'roles', 'speakers') if key in w}
         data = {
             'source': 'yt', 'videoId': vid, 'start': w['a'], 'end': w['b'], 'lang': lang,
-            'video': {'title': title, 'channel': channel, 'duration': info.get('duration')},
+            'video': {'title': title, 'channel': channel, 'duration': info.get('duration'),
+                      'description': (info.get('description') or '')[:4000]},
             'lines': sl, 'checks': checks,
         }
         res = upload.scene(data, bg, voice)

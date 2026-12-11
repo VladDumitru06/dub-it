@@ -47,7 +47,9 @@ jobs:
           python-version: "3.12"
 
       - name: Unit tests
-        run: python -m unittest discover -s factory/tests -t factory
+        run: |
+          python -m compileall -q factory
+          python -m unittest discover -s factory/tests -t factory
 
       - uses: astral-sh/setup-uv@v7
         with:

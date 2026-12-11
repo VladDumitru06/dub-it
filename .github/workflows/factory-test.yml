@@ -19,4 +19,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Unit tests
-        run: python -m unittest discover -v -s factory/tests -t factory
+        run: |
+          python -m compileall -q factory
+          python -m unittest discover -v -s factory/tests -t factory

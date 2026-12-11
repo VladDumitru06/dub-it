@@ -13,6 +13,20 @@ THREADS = os.cpu_count() or 2
 SR = 16000
 
 
+def check_access():
+    """Fails at once, with a clear message, when HF_TOKEN can't open the gated diarization model."""
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError
+
+    try:
+        hf_hub_download(DIARIZER, 'config.yaml', token=os.environ.get('HF_TOKEN'))
+    except GatedRepoError as e:
+        raise SystemExit(f'HF_TOKEN has no access to {DIARIZER}: open https://huggingface.co/{DIARIZER} '
+                         f'with the account that made the token and accept the terms. ({str(e).splitlines()[0]})')
+    except RepositoryNotFoundError as e:
+        raise SystemExit(f'HF_TOKEN was refused (wrong or expired token?): {str(e).splitlines()[0]}')
+
+
 def load16k(path):
     import whisperx
     return whisperx.load_audio(str(path))  # mono float32 at 16 kHz, through ffmpeg

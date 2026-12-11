@@ -195,6 +195,8 @@ def add(urls, budget):
         return 1 if bad else 0
     if not os.environ.get('HF_TOKEN'):
         raise SystemExit('HF_TOKEN is not set: add the GitHub secret (a Hugging Face read token).')
+    import transcribe
+    transcribe.check_access()
 
     known = upload.known(ids)
     chain = fetch.Chain(upload.status(), ignore_rest=True, log=log)  # a pasted URL tries every method

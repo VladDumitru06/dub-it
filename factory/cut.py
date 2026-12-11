@@ -4,6 +4,8 @@ Pure Python, tested in factory/tests.
 A scene needs at least 2 "roles" (speakers with 2+ lines or 3+ s of speech), because a room gets scenes with at
 least as many roles as players. Smaller speakers are allowed: nobody plays them and they keep their original voice.
 """
+import re
+
 from lines import union_seconds, overlap_seconds
 
 MIN_WIN = 20.0
@@ -20,6 +22,7 @@ MIN_SPEECH = 0.35   # share of the window with someone talking
 MAX_OVERLAP = 0.10  # share of the speech time with two people talking at once
 MIN_CONF = 0.6      # average word confidence
 MAX_SCENES = 5      # per video
+SPLIT_GAP = 0.25    # a new speaker this soon after a line that doesn't end a sentence = wrong speaker labels
 
 # Why a window was turned down (the keys evaluate() returns), for the run summary.
 REASONS = {
@@ -31,7 +34,17 @@ REASONS = {
     'speech': f'under {MIN_SPEECH:.0%} speech',
     'overlap': f'over {MAX_OVERLAP:.0%} overlapping speech',
     'conf': f'word confidence under {MIN_CONF}',
+    'split': 'the speaker changes mid-sentence (wrong speaker labels)',
 }
+
+SENTENCE_END = re.compile(r'[.?!…\-—–][\s"\'”’)\]]*$')
+
+
+def mid_sentence_changes(seg):
+    """Speaker changes straight after a line that stops mid-sentence. Real people hand over at the end of a
+    sentence or after a pause; diarization that splits one voice in two often changes speaker mid-sentence."""
+    return sum(1 for x, y in zip(seg, seg[1:])
+               if x['spk'] != y['spk'] and y['t0'] - x['t1'] < SPLIT_GAP and not SENTENCE_END.search(x['text'].strip()))
 
 
 def roles_of(lines):
@@ -83,6 +96,9 @@ def evaluate(seg, turns, a, b):
     info['share'] = round(max(count.values()) / len(seg), 3)
     if info['share'] > MAX_SHARE:
         return 'share', info
+    info['split'] = mid_sentence_changes(seg)
+    if info['split']:
+        return 'split', info
     info['speech'] = round(union_seconds([(l['t0'], l['t1']) for l in seg], a, b) / length, 3)
     if info['speech'] < MIN_SPEECH:
         return 'speech', info

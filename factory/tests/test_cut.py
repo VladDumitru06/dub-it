@@ -4,7 +4,7 @@ import cut
 
 
 def L(spk, t0, t1, conf=0.9, words=4, text=None):
-    return {'spk': spk, 't0': t0, 't1': t1, 'text': text or f'{spk} at {t0:g}', 'conf': conf, 'words': words}
+    return {'spk': spk, 't0': t0, 't1': t1, 'text': text or f'{spk} at {t0:g}.', 'conf': conf, 'words': words}
 
 
 def talk(speakers, n, line=2.0, gap=0.7, start=1.0, **kw):
@@ -87,6 +87,21 @@ class Find(unittest.TestCase):
         good, why = cut.find(lines, turns_of(lines), 60)
         self.assertEqual(good, [])
         self.assertIn('conf', why)
+
+    def test_speaker_change_mid_sentence(self):
+        lines = talk('AB', 20)
+        lines[6]['text'] = 'I owe a'
+        lines[7]['t0'] = lines[6]['t1'] + 0.04
+        good, why = cut.find(lines, turns_of(lines), 60)
+        self.assertIn('split', why)
+        self.assertFalse(any(w['i'] <= 6 < w['j'] for w in good), 'no window keeps the bad change')
+
+    def test_quick_handover_after_a_sentence_is_fine(self):
+        self.assertEqual(cut.mid_sentence_changes([L('A', 0, 1, text='Go.'), L('B', 1.05, 2, text='No!'),
+                                                   L('A', 2.1, 3, text='But—'), L('B', 3.1, 4, text='"Stop."'),
+                                                   L('A', 4.6, 5, text='well'), L('B', 5.1, 6, text='so')]), 1)
+        self.assertEqual(cut.mid_sentence_changes([L('A', 0, 1, text='and then'), L('A', 1.05, 2, text='he left.')]), 0,
+                         'same speaker: not a change')
 
     def test_unlabelled_words(self):
         lines = talk('AB', 20)

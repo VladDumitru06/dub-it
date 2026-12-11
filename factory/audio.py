@@ -31,12 +31,37 @@ def cut_wav(src, a, b, dst):
 
 
 def encode_m4a(src, a, b, dst, bitrate='96k', channels=2, fade=0.3):
-    """[a, b] seconds of a WAV -> AAC .m4a with short fades, ready to stream (faststart)."""
+    """[a, b] seconds of a WAV -> AAC .m4a with short fades, ready to stream (faststart). The cut is done by the
+    filter (atrim), so the fades are timed from the scene start, and the result is checked against the source."""
     length = b - a
-    fades = f'afade=t=in:st=0:d={fade},afade=t=out:st={max(0.0, length - fade):.3f}:d={fade}'
-    ffmpeg('-i', str(src), '-ss', f'{a:.3f}', '-t', f'{length:.3f}', '-af', fades, '-ac', str(channels),
-           '-c:a', 'aac', '-b:a', bitrate, '-movflags', '+faststart', str(dst))
+    af = (f'atrim=start={a:.4f}:end={b:.4f},asetpts=PTS-STARTPTS,'
+          f'afade=t=in:st=0:d={fade},afade=t=out:st={max(0.0, length - fade):.4f}:d={fade}')
+    ffmpeg('-i', str(src), '-af', af, '-ac', str(channels), '-c:a', 'aac', '-b:a', bitrate,
+           '-movflags', '+faststart', str(dst))
+    check_encoded(src, a, b, dst)
     return Path(dst)
+
+
+def decode(path, sr=16000):
+    """Any audio file -> mono float32 samples, through ffmpeg."""
+    r = subprocess.run(['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-i', str(path), '-ac', '1',
+                        '-ar', str(sr), '-f', 'f32le', '-'], capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError('ffmpeg decode: ' + r.stderr.decode(errors='replace').strip()[-300:])
+    return np.frombuffer(r.stdout, dtype=np.float32)
+
+
+def check_encoded(src, a, b, dst, sr=16000):
+    """An encoded scene track must be as long as its window and not much quieter than the source: a broken cut
+    (silence, wrong part) must never reach the server."""
+    x = decode(dst, sr)
+    got = len(x) / sr
+    if abs(got - (b - a)) > 0.15:
+        raise RuntimeError(f'{Path(dst).name}: {got:.2f} s after encoding instead of {b - a:.2f} s')
+    want = rms(src, a, b)
+    have = float(np.sqrt(np.mean(x.astype(np.float64) ** 2))) if len(x) else 0.0
+    if want > 1e-4 and have < want * 0.3:
+        raise RuntimeError(f'{Path(dst).name}: too quiet after encoding (RMS {have:.5f}, source {want:.5f})')
 
 
 def duration(path):

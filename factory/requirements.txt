@@ -1,0 +1,10 @@
+# The scene factory's packages. Installed on GitHub Actions, CPU only (no CUDA wheels):
+#   uv pip install --system --torch-backend=cpu -r factory/requirements.txt
+whisperx==3.8.6              # words and their times (faster-whisper large-v3-turbo + wav2vec2 alignment); brings torch 2.8
+pyannote-audio>=4.0.1        # who speaks when (speaker-diarization-community-1, needs HF_TOKEN)
+demucs==4.0.1                # removing the voices (htdemucs, two stems)
+audio-separator[cpu]         # the cleaner fallback separator (BS-RoFormer), only for scenes that leak voices
+yt-dlp[default]              # downloads (with yt-dlp-ejs; needs Deno)
+bgutil-ytdlp-pot-provider==2.0.2  # YouTube "proof of origin" tokens; must match the script's git tag in the workflow
+soundfile
+requests

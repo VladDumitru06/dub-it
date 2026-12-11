@@ -1,0 +1,92 @@
+# The scene factory: turns YouTube videos into scenes (PLAN.md section 8). Runs on GitHub's servers, CPU only.
+# By hand: Actions → "Make scenes" → Run workflow → paste one or more YouTube links (separated by spaces).
+# The run's summary page lists each new scene with a link to preview it.
+name: Make scenes
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "YouTube link(s) to turn into scenes (several: separate them with spaces)"
+        required: true
+
+concurrency:
+  group: factory
+  cancel-in-progress: false
+
+env:
+  BGUTIL_VERSION: "2.0.2" # the token plugin's script; must match bgutil-ytdlp-pot-provider in requirements.txt
+  SITE_URL: https://dub-it.pages.dev
+
+jobs:
+  make-scenes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      FACTORY_KEY: ${{ secrets.FACTORY_KEY }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      YT_COOKIES: ${{ secrets.YT_COOKIES }}
+      URLS: ${{ inputs.url }}
+      BGUTIL_HOME: /home/runner/bgutil-ytdlp-pot-provider/server
+      SEPARATOR_MODELS: /home/runner/.cache/audio-separator
+      HF_HUB_DISABLE_PROGRESS_BARS: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check secrets
+        run: |
+          missing=""
+          [ -n "$FACTORY_KEY" ] || missing="$missing FACTORY_KEY"
+          [ -n "$HF_TOKEN" ] || missing="$missing HF_TOKEN"
+          if [ -n "$missing" ]; then echo "::error::Add these repository secrets (Settings > Secrets and variables > Actions):$missing"; exit 1; fi
+          [ -n "$YT_COOKIES" ] || echo "::warning::No YT_COOKIES secret: YouTube blocks GitHub's servers without it."
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests
+        run: python -m unittest discover -s factory/tests -t factory
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: factory/requirements.txt
+
+      # yt-dlp needs a JavaScript runtime for YouTube, and the token plugin runs its script with it.
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg > /dev/null
+          ffmpeg -version | head -n 1
+
+      - name: Token plugin script (bgutil, Deno)
+        run: |
+          git clone -q --depth 1 --single-branch --branch "$BGUTIL_VERSION" https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git ~/bgutil-ytdlp-pot-provider
+          cd ~/bgutil-ytdlp-pot-provider/server
+          deno install --allow-scripts=npm:canvas --frozen > /dev/null
+
+      # Whisper, pyannote, Demucs and BS-RoFormer weights (a few GB), kept between runs.
+      - name: Model cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.cache/torch
+            ~/.cache/audio-separator
+          key: factory-models-v1-${{ hashFiles('factory/requirements.txt') }}
+          restore-keys: factory-models-v1-
+
+      - name: Install packages (CPU only)
+        run: |
+          uv pip install --system --torch-backend=cpu -r factory/requirements.txt
+          python -c "import torch, whisperx, pyannote.audio, demucs; print('torch', torch.__version__, '· threads', torch.get_num_threads())"
+          yt-dlp --version
+
+      - name: Make scenes
+        run: python factory/factory.py add "$URLS" --budget 45m

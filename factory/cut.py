@@ -1,0 +1,144 @@
+"""Finding scenes in a video's lines: windows of 20-75 s with a good back-and-forth (PLAN.md section 8).
+Pure Python, tested in factory/tests.
+
+A scene needs at least 2 "roles" (speakers with 2+ lines or 3+ s of speech), because a room gets scenes with at
+least as many roles as players. Smaller speakers are allowed: nobody plays them and they keep their original voice.
+"""
+from lines import union_seconds, overlap_seconds
+
+MIN_WIN = 20.0
+MAX_WIN = 75.0
+PAUSE = 0.5         # a scene starts and ends in a pause at least this long
+PAD = 0.4           # silence kept before the first line and after the last
+ROLE_LINES = 2
+ROLE_SECONDS = 3.0
+MIN_ROLES = 2
+MAX_ROLES = 8
+MAX_SPEAKERS = 10
+MAX_SHARE = 0.70    # nobody may have more than this share of the lines
+MIN_SPEECH = 0.35   # share of the window with someone talking
+MAX_OVERLAP = 0.10  # share of the speech time with two people talking at once
+MIN_CONF = 0.6      # average word confidence
+MAX_SCENES = 5      # per video
+
+# Why a window was turned down (the keys evaluate() returns), for the run summary.
+REASONS = {
+    'unlabelled': 'words without a speaker',
+    'speakers': f'more than {MAX_SPEAKERS} speakers',
+    'few_roles': f'fewer than {MIN_ROLES} roles (speakers with {ROLE_LINES}+ lines or {ROLE_SECONDS:g}+ s)',
+    'many_roles': f'more than {MAX_ROLES} roles',
+    'share': f'one speaker has over {MAX_SHARE:.0%} of the lines',
+    'speech': f'under {MIN_SPEECH:.0%} speech',
+    'overlap': f'over {MAX_OVERLAP:.0%} overlapping speech',
+    'conf': f'word confidence under {MIN_CONF}',
+}
+
+
+def roles_of(lines):
+    count, secs = {}, {}
+    for l in lines:
+        count[l['spk']] = count.get(l['spk'], 0) + 1
+        secs[l['spk']] = secs.get(l['spk'], 0.0) + l['t1'] - l['t0']
+    return {s for s in count if count[s] >= ROLE_LINES or secs[s] >= ROLE_SECONDS - 1e-9}, count
+
+
+def candidates(lines, duration):
+    """Every window that starts just before a line after a pause and ends just after a line before a pause.
+    `lines` must be sorted by start. Yields (i, j, a, b): lines i..j, from a to b seconds."""
+    n = len(lines)
+    end_so_far, m = [], 0.0
+    for l in lines:
+        m = max(m, l['t1'])
+        end_so_far.append(m)
+    gap_before = [lines[0]['t0'] if i == 0 else lines[i]['t0'] - end_so_far[i - 1] for i in range(n)]
+    gap_after = [duration - end_so_far[j] if j == n - 1 else lines[j + 1]['t0'] - end_so_far[j] for j in range(n)]
+    for i in range(n):
+        if i > 0 and gap_before[i] < PAUSE:
+            continue
+        a = max(0.0, lines[i]['t0'] - min(PAD, gap_before[i] if i == 0 else gap_before[i] / 2))
+        for j in range(i, n):
+            if j < n - 1 and gap_after[j] < PAUSE:
+                continue
+            b = min(duration, end_so_far[j] + min(PAD, max(0.0, gap_after[j]) if j == n - 1 else gap_after[j] / 2))
+            if b - a < MIN_WIN:
+                continue
+            if b - a > MAX_WIN:
+                break
+            yield i, j, a, b
+
+
+def evaluate(seg, turns, a, b):
+    """Checks one window. Returns (reason key or None, details)."""
+    length = b - a
+    if any(l['spk'] is None for l in seg):
+        return 'unlabelled', {}
+    roles, count = roles_of(seg)
+    info = {'speakers': len(count), 'roles': len(roles), 'length': round(length, 2), 'lines': len(seg)}
+    if len(count) > MAX_SPEAKERS:
+        return 'speakers', info
+    if len(roles) < MIN_ROLES:
+        return 'few_roles', info
+    if len(roles) > MAX_ROLES:
+        return 'many_roles', info
+    info['share'] = round(max(count.values()) / len(seg), 3)
+    if info['share'] > MAX_SHARE:
+        return 'share', info
+    info['speech'] = round(union_seconds([(l['t0'], l['t1']) for l in seg], a, b) / length, 3)
+    if info['speech'] < MIN_SPEECH:
+        return 'speech', info
+    talk = union_seconds([(t[0], t[1]) for t in turns], a, b)
+    info['overlap'] = round(overlap_seconds(turns, a, b) / talk, 3) if talk > 0 else 0.0
+    if info['overlap'] > MAX_OVERLAP:
+        return 'overlap', info
+    confs = [(l['conf'], l.get('words', 1)) for l in seg if l.get('conf') is not None]
+    weight = sum(w for _, w in confs)
+    info['conf'] = round(sum(c * w for c, w in confs) / weight, 3) if weight else 0.0
+    if info['conf'] < MIN_CONF:
+        return 'conf', info
+    info['changes'] = sum(1 for x, y in zip(seg, seg[1:]) if x['spk'] != y['spk'])
+    # Speaker changes per minute, plus a little for the most playable lengths and for more roles.
+    info['score'] = round(info['changes'] / (length / 60) + (2 if 30 <= length <= 60 else 0) + 0.5 * len(roles), 3)
+    return None, info
+
+
+def find(lines, turns, duration):
+    """All windows that pass, best first, and how many failed for each reason."""
+    lines = sorted(lines, key=lambda l: l['t0'])
+    good, why = [], {}
+    for i, j, a, b in candidates(lines, duration):
+        reason, info = evaluate(lines[i:j + 1], turns, a, b)
+        if reason:
+            why[reason] = why.get(reason, 0) + 1
+        else:
+            good.append({'i': i, 'j': j, 'a': round(a, 3), 'b': round(b, 3), **info})
+    good.sort(key=lambda w: -w['score'])
+    return good, why
+
+
+def overlaps(w, taken):
+    return any(w['a'] < t['b'] and t['a'] < w['b'] for t in taken)
+
+
+def pick(good, accept=lambda w: True, limit=MAX_SCENES, max_tries=8):
+    """Best windows first, never overlapping. `accept(w)` can still turn one down (the voice-leak test); then the
+    next best is tried, up to `max_tries` tests."""
+    taken, tries = [], 0
+    for w in good:
+        if len(taken) >= limit or tries >= max_tries:
+            break
+        if overlaps(w, taken):
+            continue
+        tries += 1
+        if accept(w):
+            taken.append(w)
+    return taken
+
+
+def scene_lines(lines, w):
+    """The window's lines, with times from the scene start and speakers numbered 0, 1, … by first appearance."""
+    seg = sorted(lines, key=lambda l: l['t0'])[w['i']:w['j'] + 1]
+    order = []
+    for l in seg:
+        if l['spk'] not in order:
+            order.append(l['spk'])
+    return [{'s': order.index(l['spk']), 't0': round(l['t0'] - w['a'], 3), 't1': round(l['t1'] - w['a'], 3), 'text': l['text']} for l in seg]

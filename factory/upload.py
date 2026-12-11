@@ -1,0 +1,61 @@
+"""Talking to the site: /api/factory/* with the FACTORY_KEY (PLAN.md section 7)."""
+import json
+import os
+import time
+
+import requests
+
+SITE = os.environ.get('SITE_URL', 'https://dub-it.pages.dev').rstrip('/')
+
+
+def _headers():
+    key = os.environ.get('FACTORY_KEY', '')
+    if not key:
+        raise RuntimeError('FACTORY_KEY is not set (GitHub secret)')
+    return {'authorization': 'Bearer ' + key, 'user-agent': 'dub-it-factory/1.0'}
+
+
+def _call(method, path, tries=3, timeout=60, **kw):
+    last = None
+    for attempt in range(tries):
+        try:
+            r = requests.request(method, SITE + path, headers=_headers(), timeout=timeout, **kw)
+            if r.status_code < 500:
+                if not r.ok:
+                    raise RuntimeError(f'{method} {path}: HTTP {r.status_code}: {r.text[:300]}')
+                return r.json()
+            last = f'HTTP {r.status_code}: {r.text[:200]}'
+        except requests.RequestException as e:
+            last = str(e)
+        time.sleep(5 * (attempt + 1))
+    raise RuntimeError(f'{method} {path} failed: {last}')
+
+
+def status():
+    """The download chain's rest times: {name: {'until': ms, ...}}."""
+    return _call('GET', '/api/factory/status').get('chain', {})
+
+
+def save_status(rows):
+    if rows:
+        _call('POST', '/api/factory/status', json={'rows': rows})
+
+
+def known(ids):
+    return _call('POST', '/api/factory/known', json={'ids': ids})
+
+
+def reject(video_id, reason):
+    return _call('POST', '/api/factory/reject', json={'videoId': video_id, 'reason': reason[:300]})
+
+
+def scene(data, bg_path, voice_path):
+    """Uploads one scene. The server names the characters and translates the lines (that can take a minute).
+    Re-sending the same scene is safe: the server answers with the one it already has."""
+    with open(bg_path, 'rb') as bg, open(voice_path, 'rb') as voice:
+        files = {
+            'scene': ('scene.json', json.dumps(data).encode(), 'application/json'),
+            'bg': ('bg.m4a', bg.read(), 'audio/mp4'),
+            'voice': ('voice.m4a', voice.read(), 'audio/mp4'),
+        }
+    return _call('POST', '/api/factory/scene', files=files, timeout=150)

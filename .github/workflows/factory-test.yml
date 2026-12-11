@@ -1,0 +1,22 @@
+# The factory's pure-Python tests (lines, scene cutting, link parsing), on every push that changes factory/, on any
+# branch. They need no packages and take seconds. Python never runs on the home PC, so this is where it's tested.
+name: Factory tests
+
+on:
+  push:
+    paths:
+      - "factory/**"
+      - ".github/workflows/factory-test.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Unit tests
+        run: python -m unittest discover -v -s factory/tests -t factory

@@ -1,0 +1,246 @@
+"""The scene factory. Runs on GitHub Actions (.github/workflows/factory.yml), never on a home PC.
+
+    python factory/factory.py add "<YouTube URL> [<URL> …]" [--budget 45m]
+
+For each video: details → audio → remove voices → who says what → find scenes → voice-leak test → encode →
+upload. Videos that give no scene are remembered as rejected. A summary with a preview link for each new scene
+goes to the run's summary page. PLAN.md section 8.
+"""
+import argparse
+import os
+import shutil
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import cut  # noqa: E402
+import fetch  # noqa: E402
+from lines import assign_speakers, words_to_lines  # noqa: E402
+
+SITE = os.environ.get('SITE_URL', 'https://dub-it.pages.dev').rstrip('/')
+MAX_MANUAL_SECONDS = 600  # a pasted URL may be up to 10 minutes long
+LEAK_MAX = 2              # more words than this heard in a background track = voices leaked
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def parse_budget(text):
+    text = str(text).strip().lower()
+    if text.endswith('m'):
+        return float(text[:-1]) * 60
+    if text.endswith('h'):
+        return float(text[:-1]) * 3600
+    return float(text)
+
+
+class Report:
+    """What happened to each video, as Markdown for the run's summary page."""
+
+    def __init__(self):
+        self.parts = []
+        self.made = 0
+        self.crashed = 0
+
+    def video(self, vid, title, lines):
+        head = f'### [{title or vid}](https://www.youtube.com/watch?v={vid})'
+        self.parts.append(head + '\n\n' + '\n'.join(lines) + '\n')
+
+    def write(self):
+        text = f'## Make scenes: {self.made} new scene(s)\n\n' + '\n'.join(self.parts)
+        log('\n' + text)
+        path = os.environ.get('GITHUB_STEP_SUMMARY')
+        if path:
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(text + '\n')
+
+
+class Reject(Exception):
+    """The video gives no usable scene: remember it on the server so it isn't tried again."""
+
+
+def process(vid, chain, work, rep):
+    """Turns one video into scenes. Fills rep['title'] and adds Markdown lines to rep['lines']. Returns the number
+    of scenes made."""
+    import audio
+    import separate
+    import transcribe
+    import upload
+
+    t = {'start': time.time()}
+
+    def lap(name):
+        t[name] = time.time() - t['start']
+        t['start'] = time.time()
+
+    out = rep['lines']
+    info, method = chain.info(vid)
+    title, channel = info.get('title') or vid, info.get('channel') or info.get('uploader') or ''
+    rep['title'] = title
+    out.append(f"- {channel} · {(info.get('duration') or 0) / 60:.1f} min · details via {method['label']}")
+    why = fetch.usable(info, MAX_MANUAL_SECONDS)
+    if why:
+        raise Reject(why)
+    src = chain.audio(info, method, work)
+    wav = audio.to_wav(src, work / 'source.wav')
+    duration = audio.duration(wav)
+    lap('download')
+    log(f'  audio: {duration:.1f} s')
+
+    dialogue, background = separate.htdemucs(wav, work)
+    lap('voices removed (htdemucs)')
+
+    audio16 = transcribe.load16k(dialogue)
+    lang, words = transcribe.words(audio16)
+    lap('words (WhisperX)')
+    normal, exclusive = transcribe.speakers(audio16)
+    lap('speakers (pyannote)')
+    assign_speakers(words, exclusive)
+    lines = words_to_lines(words)
+    spk = sorted({l['spk'] for l in lines if l['spk'] is not None})
+    out.append(f'- language **{lang}** · {len(words)} words · {len(lines)} lines · {len(spk)} speakers')
+    log(f'  {lang}: {len(words)} words, {len(lines)} lines, {len(spk)} speakers')
+
+    good, why = cut.find(lines, normal, duration)
+    if why:
+        out.append('- windows turned down: ' + ', '.join(f'{cut.REASONS.get(k, k)} ×{n}' for k, n in sorted(why.items(), key=lambda x: -x[1])))
+    if not good:
+        raise Reject('no scene: ' + (max(why, key=why.get) if why else 'no windows of 20-75 s with pauses at both ends'))
+    out.append(f'- {len(good)} possible scene(s)')
+
+    def leak_ok(w):
+        n, heard = transcribe.leak_words(background, w['a'], w['b'], lang)
+        w.update(leak=n, heard=heard, sep='htdemucs', bg=(background, w['a'], w['b']))
+        if n <= LEAK_MAX:
+            return True
+        log(f"  {w['a']:.1f}-{w['b']:.1f}: {n} words leak ({heard}); trying BS-RoFormer")
+        a2, b2 = max(0.0, w['a'] - 2), min(duration, w['b'] + 2)
+        tag = f"{int(w['a'] * 10)}"
+        try:
+            seg = audio.cut_wav(wav, a2, b2, work / f'seg-{tag}.wav')
+            inst = separate.bs_roformer(seg, work / f'rof-{tag}')
+            n2, heard2 = transcribe.leak_words(inst, w['a'] - a2, w['b'] - a2, lang)
+        except Exception as e:  # noqa: BLE001
+            w['why'] = f'voices leak ({n} words) and BS-RoFormer failed: {e}'
+            return False
+        if n2 <= LEAK_MAX:
+            w.update(leak=n2, heard=heard2, sep='bs_roformer', bg=(inst, w['a'] - a2, w['b'] - a2))
+            return True
+        w['why'] = f'voices leak: {n} words, {n2} after BS-RoFormer ("{heard2[:80]}")'
+        return False
+
+    tested = []
+
+    def accept(w):
+        tested.append(w)
+        return leak_ok(w)
+
+    chosen = cut.pick(good, accept)
+    lap('leak tests')
+    for w in tested:
+        if w not in chosen:
+            out.append(f"- ✗ {w['a']:.1f}–{w['b']:.1f} s: {w.get('why', 'turned down')}")
+    made = 0
+    for k, w in enumerate(chosen):
+        bg_src, bg_a, bg_b = w['bg']
+        bg = audio.encode_m4a(bg_src, bg_a, bg_b, work / f'bg-{k}.m4a', bitrate='96k', channels=2)
+        voice = audio.encode_m4a(dialogue, w['a'], w['b'], work / f'voice-{k}.m4a', bitrate='64k', channels=1, fade=0.05)
+        sl = cut.scene_lines(lines, w)
+        for l in sl:
+            l['gain'] = round(audio.rms(dialogue, w['a'] + l['t0'], w['a'] + l['t1']), 4)
+        checks = {key: w[key] for key in ('leak', 'heard', 'sep', 'overlap', 'speech', 'conf', 'share', 'changes', 'score', 'roles', 'speakers') if key in w}
+        data = {
+            'source': 'yt', 'videoId': vid, 'start': w['a'], 'end': w['b'], 'lang': lang,
+            'video': {'title': title, 'channel': channel, 'duration': info.get('duration')},
+            'lines': sl, 'checks': checks,
+        }
+        res = upload.scene(data, bg, voice)
+        made += 1
+        kb = (bg.stat().st_size + voice.stat().st_size) // 1024
+        if res.get('dup'):
+            out.append(f"- = {w['a']:.1f}–{w['b']:.1f} s already a scene: [{res['id']}]({SITE}/dev.html?scene={res['id']})")
+            continue
+        names = ', '.join(res.get('chars') or [])
+        out.append(f"- ✅ **[{res.get('title')}]({SITE}/dev.html?scene={res['id']})** · {w['a']:.1f}–{w['b']:.1f} s ({w['b'] - w['a']:.0f} s) · "
+                   f"{res.get('n')} roles of {res.get('speakers')} ({names}) · leak {w['leak']} ({w['sep']}) · "
+                   f"overlap {w.get('overlap', 0):.0%} · conf {w.get('conf', 0):.2f} · RO {'yes' if res.get('ro') else 'no'} · {kb} KB")
+        log(f"  scene {res['id']}: {res.get('title')}")
+    lap('encode + upload')
+    del t['start']
+    out.append('- time: ' + ' · '.join(f'{k} {v:.0f} s' for k, v in t.items()))
+    if not made:
+        raise Reject('every possible scene failed the voice-leak test')
+    return made
+
+
+def add(urls, budget):
+    import upload
+
+    end_by = time.time() + budget
+    report = Report()
+    ids, bad = [], []
+    for u in fetch.split_urls(urls):
+        vid = fetch.video_id(u)
+        (ids if vid else bad).append(vid or u)
+    for u in bad:
+        report.video(u, u, ['- ✗ not a YouTube video link'])
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        report.write()
+        return 1 if bad else 0
+    if not os.environ.get('HF_TOKEN'):
+        raise SystemExit('HF_TOKEN is not set: add the GitHub secret (a Hugging Face read token).')
+
+    known = upload.known(ids)
+    chain = fetch.Chain(upload.status(), ignore_rest=True, log=log)  # a pasted URL tries every method
+    for vid in ids:
+        rep = {'title': vid, 'lines': []}
+        out = rep['lines']
+        if vid in known.get('used', []):
+            report.video(vid, vid, ['- already has scenes; skipped'])
+            continue
+        if time.time() > end_by:
+            report.video(vid, vid, ['- skipped: the run is out of time; paste it again'])
+            continue
+        work = Path(tempfile.mkdtemp(prefix=vid + '-'))
+        log(f'\n=== {vid}')
+        try:
+            report.made += process(vid, chain, work, rep)
+        except (Reject, fetch.VideoError) as e:
+            out.append(f'- ✗ **rejected:** {e}')
+            upload.reject(vid, str(e))
+        except fetch.Blocked as e:
+            out.append(f'- ✗ **download blocked:** {e}')
+        except Exception as e:  # noqa: BLE001 — our own bug: say so, don't reject the video
+            traceback.print_exc()
+            out.append(f'- 💥 **crashed:** `{type(e).__name__}: {str(e)[:300]}` (see the log)')
+            report.crashed += 1
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        report.video(vid, rep['title'], out)
+    try:
+        upload.save_status(list(chain.rows.values()))
+    except Exception as e:  # noqa: BLE001
+        log(f'could not save the download chain state: {e}')
+    report.write()
+    return 1 if report.crashed else 0
+
+
+def main():
+    p = argparse.ArgumentParser(description='Dub It scene factory')
+    sub = p.add_subparsers(dest='cmd', required=True)
+    a = sub.add_parser('add', help='turn pasted YouTube URLs into scenes')
+    a.add_argument('urls', nargs='+')
+    a.add_argument('--budget', default='45m', help='stop starting new videos after this long (e.g. 45m)')
+    args = p.parse_args()
+    if args.cmd == 'add':
+        sys.exit(add(' '.join(args.urls), parse_budget(args.budget)))
+
+
+if __name__ == '__main__':
+    main()

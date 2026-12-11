@@ -82,6 +82,37 @@ jobs:
           grep -E "PO Token Providers|Generating a|pot" "$RUNNER_TEMP/3.log" | head -n 20
           tail -n 40 "$RUNNER_TEMP/3.log"
 
+      # Clients YouTube uses for embedded players and TVs (our scenes must be embeddable anyway).
+      - name: "4. yt-dlp + token plugin, embedded/VR clients"
+        continue-on-error: true
+        run: |
+          set +e
+          yt-dlp -v --no-progress -f "bestaudio/best" -o "$RUNNER_TEMP/out/emb.%(ext)s" \
+            --extractor-args "youtubepot-bgutilscript:server_home=$HOME/bgutil-ytdlp-pot-provider/server" \
+            --extractor-args "youtube:player_client=web_embedded,android_vr,tv_simply" \
+            "$URL" > "$RUNNER_TEMP/4.log" 2>&1
+          echo $? > "$RUNNER_TEMP/4.rc"
+          grep -E "PO Token Providers|Generating a|pot" "$RUNNER_TEMP/4.log" | head -n 20
+          tail -n 40 "$RUNNER_TEMP/4.log"
+
+      # Only when the optional secret YT_COOKIES (a cookies.txt from a spare Google account) is set.
+      - name: "5. yt-dlp + token plugin + cookies"
+        continue-on-error: true
+        env:
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
+        run: |
+          set +e
+          if [ -z "$YT_COOKIES" ]; then echo "skipped" > "$RUNNER_TEMP/5.log"; echo "-" > "$RUNNER_TEMP/5.rc"; exit 0; fi
+          printf '%s\n' "$YT_COOKIES" > "$RUNNER_TEMP/cookies.txt"
+          yt-dlp -v --no-progress -f "bestaudio/best" -o "$RUNNER_TEMP/out/cookies.%(ext)s" \
+            --cookies "$RUNNER_TEMP/cookies.txt" \
+            --extractor-args "youtubepot-bgutilscript:server_home=$HOME/bgutil-ytdlp-pot-provider/server" \
+            "$URL" > "$RUNNER_TEMP/5.log" 2>&1
+          echo $? > "$RUNNER_TEMP/5.rc"
+          rm -f "$RUNNER_TEMP/cookies.txt"
+          grep -E "PO Token Providers|Generating a|pot" "$RUNNER_TEMP/5.log" | head -n 20
+          tail -n 40 "$RUNNER_TEMP/5.log"
+
       - name: Summary
         if: always()
         run: |
@@ -91,7 +122,7 @@ jobs:
             bot=$(grep -ciE "confirm you.?re not a bot|sign in to confirm" "$log" 2>/dev/null || true)
             pot=$(grep -cE "Generating a .*PO Token" "$log" 2>/dev/null || true)
             err=$(grep -m1 -E "^ERROR:" "$log" 2>/dev/null | cut -c1-180 | tr '|' '/')
-            if [ "$rc" = "0" ]; then res="✅ OK"; else res="❌ failed ($rc)"; fi
+            if [ "$rc" = "0" ]; then res="✅ OK"; elif [ "$rc" = "-" ]; then res="skipped (no secret)"; else res="❌ failed ($rc)"; fi
             echo "| $1 | $res | ${bot:-0} | ${pot:-0} | ${err:-} |"
           }
           {
@@ -104,7 +135,11 @@ jobs:
             row "1. Plain yt-dlp" 1
             row "2. + token plugin" 2
             row "3. + plugin, mweb/tv/web_safari" 3
+            row "4. + plugin, web_embedded/android_vr/tv_simply" 4
+            row "5. + plugin + YT_COOKIES" 5
             row "Search (ytsearch5)" s
+            echo ""
+            echo "Token providers: $(grep -m1 -o 'PO Token Providers: .*' "$RUNNER_TEMP/2.log" 2>/dev/null)"
             echo ""
             echo "Files downloaded:"
             echo '```'

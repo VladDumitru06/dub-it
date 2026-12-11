@@ -218,6 +218,9 @@ export class ScenePlayer {
     cancelAnimationFrame(this._raf);
     clearInterval(this._tick);
     this._tick = null;
+    this.subsEl.replaceChildren();
+    this._subsKey = null;
+    this._lastLine = null;
     this._stats();
   }
 
@@ -239,6 +242,8 @@ export class ScenePlayer {
     this.state = s;
     if (s === YT_STATE.PLAYING) {
       this._showTap(false);
+      // YouTube's own captions (shown when the viewer turned them on in YouTube) would cover ours.
+      try { this.player.unloadModule('captions'); this.player.unloadModule('cc'); } catch { /* not loaded */ }
     } else if (s === YT_STATE.BUFFERING || s === YT_STATE.PAUSED || s === YT_STATE.ENDED) {
       if (this._audio) this._log(s === YT_STATE.BUFFERING ? 'video se încarcă: sunetul așteaptă' : 'video oprit: sunetul se oprește');
       this._stopAudio();

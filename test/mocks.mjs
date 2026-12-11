@@ -116,7 +116,7 @@ export function fakeAnswer(system, user) {
     return 'Sure!\n```json\n' + JSON.stringify({ title: 'Casablanca (1942): At the airport', names: FAKE_NAMES.slice(0, n) }) + '\n```';
   }
   if (/into Romanian/.test(system)) {
-    return user.split('\n').filter((l) => /^\d+\. /.test(l)).map((l) => l.replace(/^(\d+)\. \[S\d+\] (.*)$/, '$1. RO $2')).join('\n');
+    return user.split('\n').filter((l) => /^\d+\. /.test(l)).map((l) => l.replace(/^(\d+)\. \[[^\]]+\] (.*)$/, '$1. RO $2')).join('\n');
   }
   return 'ok';
 }

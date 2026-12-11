@@ -84,12 +84,14 @@ assert.equal(parseNames('no json here', 2), null);
 assert.deepEqual(parseNames('{"names":["A","B"],"title":""}', 2), { names: ['A', 'B'], title: null });
 assert.deepEqual(parseNumbered('Sigur:\n1. Bună.\n2) [S2] Ce faci?\n3: „Hai acasă.”', 3), ['Bună.', 'Ce faci?', 'Hai acasă.']);
 assert.equal(parseNumbered('1. Bună.\n3. Hai.', 3), null, 'every line is needed');
+assert.deepEqual(parseNumbered('1. [Rick] Bună.\n2. [Ilsa] Ce faci?', 2), ['Bună.', 'Ce faci?'], 'speaker labels echoed back are dropped');
 
 // ---- a scene as the factory sends it ----
 const VID = 'dQw4w9WgXcQ';
 const sceneJson = (over = {}) => ({
   source: 'yt', videoId: VID, start: 61.2, end: 104.9, lang: 'en',
-  video: { title: "Casablanca (1942) - Here's Looking at You Scene", channel: 'Movieclips', duration: 182 },
+  video: { title: "Casablanca (1942) - Here's Looking at You Scene", channel: 'Movieclips', duration: 182,
+    description: 'Casablanca movie clips: https://example.com/buy\nCLIP DESCRIPTION:\nRick (Humphrey Bogart) sends Ilsa (Ingrid Bergman) away.' },
   lines: [
     { s: 1, t0: 4.6, t1: 6.1, text: 'Rick, what about us?', gain: 0.18 },
     { s: 0, t0: 1.84, t1: 3.9, text: "Here's looking at you,   kid.", gain: 0.21 },
@@ -149,6 +151,14 @@ let sceneId;
   assert.match(namesPrompt, /Video title: Casablanca/);
   assert.match(namesPrompt, /Channel: Movieclips/);
   assert.match(namesPrompt, /S1: Here's looking at you, kid\.\nS2: Rick, what about us\?/, 'the transcript is in time order, spaces tidied');
+  assert.match(namesPrompt, /Video description:\nCLIP DESCRIPTION:\nRick \(Humphrey Bogart\) sends Ilsa/, 'the description, from the part that names the characters');
+  assert.doesNotMatch(namesPrompt, /movie clips:/, 'the boilerplate before it is left out');
+  assert.doesNotMatch(namesPrompt, /https?:/, 'links are left out of the description');
+  const roCall = env.AI.prompts.findIndex((p) => /Romanian/.test(p.system));
+  assert.ok(roCall > env.AI.prompts.findIndex((p) => /re-dub/.test(p.system)), 'names first, then the translation');
+  const roPrompt = env.AI.prompts[roCall].user;
+  assert.match(roPrompt, /1\. \[Rick\] Here's looking at you, kid\.\n2\. \[Ilsa\] Rick, what about us\?/, 'each line says who speaks it');
+  assert.match(roPrompt, /About the clip:\n/);
 
   const row = env.DB._scenes.get(sceneId);
   assert.equal(row.status, 'ready');

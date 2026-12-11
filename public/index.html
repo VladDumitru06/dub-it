@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f0a1c">
+<title>Dub It · în curând</title>
+<meta name="description" content="Joc de petrecere: fiecare primește un personaj dintr-o scenă de film și îi dă voce. La final vă uitați la scenă cu vocile voastre.">
+<meta property="og:title" content="Dub It">
+<meta property="og:description" content="Fiecare primește un personaj dintr-o scenă de film și îi dă voce.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --bg: #0f0a1c; --bg2: #181030; --card: #221743; --line: rgba(255,255,255,.12); --text: #fff6ee; --muted: #b6a7e0;
+    --pink: #ff4d6d; --orange: #ff8a3d; --yellow: #ffd23f; --cyan: #3ee8d4; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); }
+  body { font-family: Fredoka, ui-rounded, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 18px; line-height: 1.4;
+    background: radial-gradient(1100px 650px at 0% -10%, #4a1530 0%, transparent 60%), radial-gradient(900px 600px at 110% 110%, #1d1a5a 0%, transparent 55%), var(--bg);
+    background-attachment: fixed; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px calc(24px + env(safe-area-inset-bottom)); }
+  main { max-width: 520px; width: 100%; text-align: center; animation: fade .4s ease both; }
+  @keyframes fade { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  .lang { position: fixed; top: calc(12px + env(safe-area-inset-top)); right: 12px; display: flex; gap: 6px; }
+  .lang button { font: inherit; font-size: 15px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+  .lang button[aria-pressed="true"] { color: var(--text); background: var(--card); }
+  .clap { font-size: 64px; line-height: 1; animation: clap 2.4s ease-in-out infinite; display: inline-block; transform-origin: 20% 80%; }
+  @keyframes clap { 0%, 70%, 100% { transform: rotate(0); } 78% { transform: rotate(-14deg); } 86% { transform: rotate(0); } }
+  h1 { font-size: clamp(56px, 16vw, 96px); font-weight: 700; letter-spacing: .04em; line-height: 1; margin: 12px 0 0;
+    background: linear-gradient(90deg, var(--pink), var(--orange) 55%, var(--yellow)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .soon { display: inline-block; margin: 18px 0 22px; padding: 6px 16px; border-radius: 999px; background: rgba(62,232,212,.12); color: var(--cyan); font-weight: 600; letter-spacing: .03em; }
+  .card { background: linear-gradient(180deg, var(--card), var(--bg2)); border: 1px solid var(--line); border-radius: 22px; padding: 20px; text-align: left; }
+  .card p { margin: 0 0 12px; }
+  ol { margin: 0; padding-left: 1.3em; color: var(--muted); }
+  ol li { margin: 6px 0; }
+  ol li::marker { color: var(--yellow); font-weight: 600; }
+  .back { display: inline-block; margin-top: 22px; color: var(--muted); }
+  @media (prefers-reduced-motion: reduce) { main, .clap { animation: none; } }
+</style>
+</head>
+<body>
+<div class="lang" role="group" aria-label="Limba / Language">
+  <button type="button" data-lang="ro" aria-pressed="true">RO</button>
+  <button type="button" data-lang="en" aria-pressed="false">EN</button>
+</div>
+<main>
+  <div class="clap" aria-hidden="true">🎬</div>
+  <h1>Dub It</h1>
+  <div class="soon" data-t="soon">În curând</div>
+  <div class="card">
+    <p data-t="intro">Un joc de petrecere cu scene din filme.</p>
+    <ol>
+      <li data-t="s1">Intrați toți în cameră de pe telefon.</li>
+      <li data-t="s2">Primiți o scenă cu exact atâtea personaje câți jucători sunteți.</li>
+      <li data-t="s3">Fiecare primește un personaj și îi înregistrează replicile.</li>
+      <li data-t="s4">La final vă uitați la scenă cu vocile voastre.</li>
+    </ol>
+  </div>
+  <a class="back" href="https://vlads-games.pages.dev" data-t="more">Alte jocuri →</a>
+</main>
+<script>
+  var T = {
+    ro: { title: 'Dub It · în curând', soon: 'În curând', intro: 'Un joc de petrecere cu scene din filme.',
+      s1: 'Intrați toți în cameră de pe telefon.', s2: 'Primiți o scenă cu exact atâtea personaje câți jucători sunteți.',
+      s3: 'Fiecare primește un personaj și îi înregistrează replicile.', s4: 'La final vă uitați la scenă cu vocile voastre.', more: 'Alte jocuri →' },
+    en: { title: 'Dub It · coming soon', soon: 'Coming soon', intro: 'A party game with movie scenes.',
+      s1: 'Everyone joins the room from their phone.', s2: 'You get a scene with exactly as many characters as there are players.',
+      s3: 'Each player gets a character and records their lines.', s4: 'At the end you watch the scene with your own voices.', more: 'More games →' }
+  };
+  function setLang(l) {
+    if (!T[l]) l = 'ro';
+    document.documentElement.lang = l;
+    document.title = T[l].title;
+    document.querySelectorAll('[data-t]').forEach(function (el) { el.textContent = T[l][el.getAttribute('data-t')]; });
+    document.querySelectorAll('[data-lang]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-lang') === l)); });
+    try { localStorage.setItem('dubit:lang', l); } catch (e) {}
+  }
+  document.querySelectorAll('[data-lang]').forEach(function (b) { b.onclick = function () { setLang(b.getAttribute('data-lang')); }; });
+  var saved = null;
+  try { saved = localStorage.getItem('dubit:lang'); } catch (e) {}
+  setLang(saved || ((navigator.language || '').slice(0, 2) === 'ro' ? 'ro' : (navigator.language ? 'en' : 'ro')));
+</script>
+</body>
+</html>

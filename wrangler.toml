@@ -1,0 +1,16 @@
+# Cloudflare Pages project "dub-it": the site (public/) + its API (functions/, code in lib/).
+# Deployed by .github/workflows/deploy.yml on every push to main.
+name = "dub-it"
+pages_build_output_dir = "public"
+compatibility_date = "2026-12-01"
+
+# Rooms and the catalog of scenes.
+[[d1_databases]]
+binding = "DB"
+database_name = "dub-it-db"
+database_id = "f8d79930-13df-4bdf-830a-73970660b466"
+
+# Scene background tracks (scenes/<id>/bg.m4a) and players' recordings (rec/..., deleted after 1 day by a lifecycle rule).
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "dub-it-media"

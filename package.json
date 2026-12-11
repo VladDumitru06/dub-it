@@ -1,0 +1,9 @@
+{
+  "name": "dub-it",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test/api-test.mjs",
+    "dev": "npx wrangler pages dev public"
+  }
+}

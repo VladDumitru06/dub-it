@@ -1,0 +1,66 @@
+# Every push to the `main` branch: test -> deploy the site and its API (Cloudflare Pages + Functions) -> check it's live.
+# Pushes to any other branch do nothing. You can also run it by hand from the Actions tab.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "factory/**"
+      - ".github/workflows/factory.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  WRANGLER_VERSION: "4.156.1"
+  CLOUDFLARE_ACCOUNT_ID: "463554f3b151ebf2823c33b28e54a91a"
+  PAGES_PROJECT: dub-it
+  SITE_URL: https://dub-it.pages.dev
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Test
+        run: node test/api-test.mjs
+
+      - name: Check Cloudflare token
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Add a repository secret named CLOUDFLARE_API_TOKEN (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
+      # wrangler.toml brings the D1 database and R2 bucket bindings along.
+      - name: Deploy (Pages)
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: ${{ env.WRANGLER_VERSION }}
+          command: pages deploy public --project-name=${{ env.PAGES_PROJECT }} --branch=main --commit-hash=${{ github.sha }}
+
+      # The new version can take a few seconds to reach every Cloudflare location.
+      - name: Check the site is live
+        run: |
+          for i in $(seq 1 20); do
+            body=$(curl -fsS --max-time 10 "$SITE_URL/api/health" || true)
+            echo "try $i: $body"
+            if echo "$body" | grep -q '"ok":true'; then
+              curl -fsS --max-time 10 -o /dev/null "$SITE_URL/" && echo "Site and API are up." && exit 0
+            fi
+            sleep 6
+          done
+          echo "::error::$SITE_URL/api/health did not answer ok after deploying."
+          exit 1

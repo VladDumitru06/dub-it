@@ -367,3 +367,5 @@ let sceneId;
 }
 
 console.log('All API tests passed.');
+
+await import('./player-test.mjs');

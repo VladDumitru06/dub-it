@@ -4,7 +4,7 @@ This is the build guide for the game. Read it before starting any phase, and upd
 
 ## 1. The game in one paragraph
 
-Players open the site on their phones and join a room. The game picks a movie or YouTube scene with **exactly as many speaking characters as there are players** (2–8), and each player is given one character. Everyone watches the original scene first. Then each player records their character's lines, line by line, in time with the video. While recording, a player can **listen back** to each take and to all their lines together, redo anything, and **submit** when happy. When everyone has submitted, the **premiere** plays the scene with the original voices removed and the players' recordings in their place.
+Players open the site on their phones and join a room. The game picks a movie or YouTube scene with **at least as many speaking characters ("roles") as there are players** (2–8), and each player is given one character. Characters nobody plays keep their original voice. Everyone watches the original scene first. Then each player records their character's lines, line by line, in time with the video. While recording, a player can **listen back** to each take and to all their lines together, redo anything, and **submit** when happy. When everyone has submitted, the **premiere** plays the scene with the original voices removed and the players' recordings in their place.
 
 ### Decisions already made (by Vlad, 2026-12-11)
 
@@ -14,6 +14,8 @@ Players open the site on their phones and join a room. The game picks a movie or
 | Video | **Embedded YouTube**, muted, with a separate **"voices removed" audio track** played in sync |
 | Scenes | **Found and processed automatically**, with no human picking or reviewing |
 | Where processing runs | **Online only, never on Vlad's PC.** A nightly **GitHub Actions** job (the "factory") |
+| Characters vs players | **Roles ≥ players.** 2 players with a 5-character scene is fine; 5 players with 4 characters is not. Characters nobody plays keep their original voice (decided 2026-12-11) |
+| YouTube downloads | YouTube blocks GitHub's servers, so the factory downloads with **cookies from a spare Google account** (`YT_COOKIES`). Internet Archive films are the fallback (phase 3) |
 | Line language | Original text plus an AI-written **Romanian translation**; the host picks per room |
 | Hub (vlads-games.pages.dev) | Add the card **only once the game is playable** |
 | Use | Non-commercial, just for fun with friends |
@@ -25,12 +27,12 @@ Players open the site on their phones and join a room. The game picks a movie or
                  ├─ public/            static site (vanilla JS, no build step)
                  ├─ functions/api/*    Pages Functions → lib/api.js
                  │    ├─ D1  dub-it-db     rooms (long-poll state) + scenes catalog + ai rest times
-                 │    ├─ R2  dub-it-media  scenes/<id>/bg.m4a  +  rec/<room>/... (1-day lifecycle)
+                 │    ├─ R2  dub-it-media  scenes/<id>/{bg,voice}.m4a  +  rec/<room>/... (1-day lifecycle)
                  │    └─ AI  Workers AI + free provider chain (lib/ai.js from Impostor)
                  └─ YouTube IFrame API (video only, muted)
 
- GitHub Actions (nightly cron + manual "add this URL")
-   factory/ (Python, CPU): find clip → download audio → remove voices → who-says-what
+ GitHub Actions (manual "add these URLs" now; nightly cron in phase 3)
+   factory/ (Python, CPU): find clip → download audio (cookies) → remove voices → who-says-what
             → cut scenes → quality checks → POST /api/factory/scene (Bearer FACTORY_KEY)
 ```
 
@@ -61,30 +63,38 @@ public/
   scene-player.js   the sync engine (video + background + recordings + subtitles)
   rec.js            mic picker, recorder (AudioWorklet), resample, WAV encode/parse, auto-align
   rec-worklet.js    AudioWorkletProcessor that posts PCM chunks
-  style.css
-  dev.html          scene preview for testing (?scene=<id>)
+  style.css         shared look (done)
+  dev.html, dev.js  scene preview for testing (?scene=<id>) (done)
 lib/
   api.js            router: handle(request, env, ctx)
+  util.js           json, HttpError, rid, shuffle, within, sameSecret (done)
   rooms.js          room state, actions, long poll
-  scenes.js         scenes table, picking, reports, media route
-  factory-api.js    /api/factory/* (needs, known, ideas, scene, status)
-  ai.js             copied from Impostor
+  scenes.js         scenes table, media route (done); picking, reports (phase 2)
+  factory-api.js    /api/factory/* (scene, known, reject, status done; needs, ideas in phase 3)
+  ai.js             copied from Impostor (done)
 functions/api/[[path]].js
-factory/            Python scene maker (runs on GitHub Actions)
-  factory.py        CLI: run | add <url>
+factory/            Python scene maker (runs on GitHub Actions) (done for pasted URLs)
+  factory.py        CLI: add <urls> (phase 3: run)
   fetch.py          download chain
+  audio.py          ffmpeg/soundfile helpers: WAV, cut, encode + check, RMS
   separate.py       voice removal
-  transcribe.py     WhisperX + diarization → lines
-  cut.py            scene windows + quality checks
+  transcribe.py     WhisperX + diarization → words and speaker turns; voice-leak test
+  lines.py          words → lines (pure)
+  cut.py            scene windows + quality checks (pure)
   upload.py         talks to /api/factory/*
-  sources.json      clip channels / playlists to draw random videos from
+  tests/            unittest: lines, cut, fetch, audio (with real ffmpeg)
+  sources.json      clip channels / playlists to draw random videos from (phase 3)
   requirements.txt
 test/
-  api-test.mjs, mocks.mjs, factory fixtures
+  api-test.mjs, mocks.mjs, player-test.mjs (sync-engine helpers)
 .github/workflows/
   deploy.yml        test → pages deploy → health check   (done)
-  factory.yml       nightly scene maker                  (phase 1)
+  factory.yml       "Make scenes" (manual now, nightly in phase 3)
+  factory-test.yml  the factory's tests, on any branch
+  yt-probe.yml      tries each YouTube download method from GitHub's servers
 ```
+
+**Python is never run on Vlad's PC** (it isn't even installed). Factory changes go to the `factory` branch first; `factory-test.yml` runs there, and `main` is fast-forwarded only when it's green.
 
 ## 3. Data
 
@@ -98,8 +108,8 @@ CREATE TABLE IF NOT EXISTS scenes (
   source TEXT NOT NULL,         -- 'yt' | 'ia' (Internet Archive)
   video_id TEXT NOT NULL,       -- YouTube id, or the archive.org file URL for 'ia'
   start REAL NOT NULL,          -- seconds into the video
-  end REAL NOT NULL,
-  n INTEGER NOT NULL,           -- number of speaking characters
+  "end" REAL NOT NULL,          -- always quoted: END is an SQL keyword
+  n INTEGER NOT NULL,           -- number of roles (speakers with 2+ lines or 3+ s), 2-8
   lang TEXT NOT NULL,           -- language of the original lines, e.g. 'en'
   title TEXT NOT NULL,          -- e.g. "Casablanca (1942): Here's looking at you, kid"
   data TEXT NOT NULL,           -- JSON, see below
@@ -111,33 +121,46 @@ CREATE TABLE IF NOT EXISTS scenes (
 CREATE INDEX IF NOT EXISTS scenes_pick ON scenes (status, n);
 CREATE INDEX IF NOT EXISTS scenes_video ON scenes (video_id);
 
+CREATE TABLE IF NOT EXISTS rejects (video_id TEXT PRIMARY KEY, reason TEXT, created INTEGER);  -- videos that gave no scene
 CREATE TABLE IF NOT EXISTS factory (name TEXT PRIMARY KEY, until INTEGER NOT NULL DEFAULT 0, ok INTEGER, failed INTEGER, err TEXT, updated INTEGER);
 -- plus Impostor's `ai` table (AI_SCHEMA from lib/ai.js)
 ```
+
+The schema lives in `lib/scenes.js` (`SCENES_SCHEMA`) and is applied once per isolate by `ensureSchema()` (not on `/api/health`).
 
 ### Scene `data` JSON
 
 ```json
 {
-  "chars": [ { "name": "Rick", "color": "#ff4d6d" }, { "name": "Ilsa", "color": "#3ee8d4" } ],
+  "chars": [
+    { "name": "Rick", "color": "#ff4d6d", "role": true },
+    { "name": "Ilsa", "color": "#ffd23f", "role": true },
+    { "name": "Waiter", "color": "#3ee8d4", "role": false }
+  ],
   "lines": [
     { "c": 0, "t0": 1.84, "t1": 3.90, "text": "Here's looking at you, kid.", "ro": "Mă uit la tine, puștoaico.", "gain": 0.21 },
     { "c": 1, "t0": 4.60, "t1": 6.10, "text": "...", "ro": "...", "gain": 0.18 }
   ],
   "duration": 42.5,
-  "bgGain": 1.0
+  "bgGain": 1.0,
+  "video": { "title": "…", "channel": "Movieclips", "duration": 142 },
+  "checks": { "leak": 0, "sep": "htdemucs", "overlap": 0.02, "speech": 0.8, "conf": 0.81, "split": 0, "roles": 2, "speakers": 3 },
+  "ai": { "names": "cloudflare", "ro": "cloudflare" }
 }
 ```
 
+- `chars[i].role`: the character has a real part (2+ lines or 3+ s of speech). Only roles are handed to players; `n` counts them. Up to 10 characters, so small extras stay in the scene with their original voice. A character whose name the AI couldn't give gets `"fallback": true` ("Personajul 2").
 - `t0`/`t1` are seconds **from the scene start**, taken from WhisperX word timings.
 - `gain` is the RMS loudness of the original line in the dialogue track, used to bring each player's take to a similar loudness.
 - `ro` is filled by the server when the scene is saved (AI translation), unless `lang` is already `ro`.
+- `checks` are the factory's measurements (shown on the dev page); `ai` says which provider named and translated it.
 
 ### R2 keys
 
 | Key | What | Lifetime |
 |---|---|---|
 | `scenes/<id>/bg.m4a` | Background only (music + effects), cut to the scene, AAC 96 kb/s stereo | kept |
+| `scenes/<id>/voice.m4a` | The original voices only (the dialogue stem), cut to the scene, AAC 64 kb/s mono. Played for the characters nobody dubs | kept |
 | `rec/<code>/<round>/<pid>/<line>.wav` | One take, 32 kHz mono 16-bit WAV | deleted after 1 day (lifecycle rule `delete-recordings`, already set) |
 
 ### Room state (JSON in `rooms.state`)
@@ -163,10 +186,10 @@ CREATE TABLE IF NOT EXISTS factory (name TEXT PRIMARY KEY, until INTEGER NOT NUL
 ## 4. Game flow
 
 1. **Landing:** "Create room" or "Join" (code or QR code). The first screen asks for the mic early (`Rec.warm()`) so the permission prompt doesn't land mid-recording.
-2. **Lobby:** room code, QR code, list of players. The optional TV/laptop host screen works as in Backwards. Start needs 2+ players and a ready scene for that number; otherwise show "No scenes for 7 players yet. Try with fewer, or come back tomorrow" (the factory makes more each night, see `needs`).
+2. **Lobby:** room code, QR code, list of players. The optional TV/laptop host screen works as in Backwards. Start needs 2+ players and a ready scene with at least that many roles; otherwise show "No scenes for 7 players yet. Try with fewer, or come back tomorrow" (the factory makes more each night, see `needs`).
 3. **Casting:**
-   - The server picks a random `ready` scene where `n = players`. It prefers scenes not in `played`, then scenes with fewer `plays`.
-   - Characters are assigned at random.
+   - The server picks a random `ready` scene where `n >= players`, **closest to the player count first** (n = players, then players + 1, …). It prefers scenes not in `played`, then scenes with fewer `plays`.
+   - Players get roles at random. Roles left over and non-role characters keep their original voice (`voice.m4a`), with subtitles.
    - The host can choose "Another scene" (`reroll`) or "Shuffle roles" (`shuffle`).
    - Each phone shows **"You are RICK"**, the character's line count, and the full cast list ("Ana → Rick, Mihai → Ilsa").
 4. **Watch:** everyone watches the original scene (YouTube **with** its own sound), with subtitles in each character's colour. Your own lines are bigger and marked. There's a "Watch again" button, and "I'm ready" moves you on.
@@ -188,13 +211,25 @@ One object plays a scene in any mode:
 ```js
 const sp = await ScenePlayer.create(el, scene, {
   sound: 'original' | 'dub',         // original = YouTube audio; dub = YouTube muted + background + takes
-  takes: { [lineIndex]: AudioBuffer },  // the recordings to lay in (dub mode)
+  voiced: new Set([0, 2]),           // characters players dub; the others get their original voice (voice.m4a)
+  takes: { [lineIndex]: AudioBuffer },  // the recordings to lay in (dub mode; phase 2)
   subtitles: { lang: 'orig' | 'ro', highlightChar: 2 },
-  onLine(i), onEnd(),
+  nudgeMs: 0,                        // per-phone correction, saved in localStorage
+  onLine(i), onEnd(), onError({code, reason}), onStats(s), onLog(msg),
 });
-await sp.play(fromSeconds = 0, toSeconds = scene.duration);
-sp.stop();
+sp.play(fromSeconds = 0, toSeconds = scene.duration);  // call inside a tap
+sp.stop(); sp.resync(); sp.setOptions({...}); sp.destroy();
 ```
+
+**Built in phase 1** (`public/scene-player.js`, `public/yt.js`). How it works now:
+- `ScenePlayer.create` makes the player and fetches + decodes `bg.m4a` and `voice.m4a` **before** the Play tap, so `seekTo`/`playVideo` run synchronously inside the tap (phones need that).
+- `unlock()` in the tap: `resume()`, a silent buffer, and `navigator.audioSession.type = 'playback'` (or a looping silent `<audio>` on older iOS), so the iPhone ringer switch doesn't mute Web Audio.
+- Video time comes from YouTube's own `infoDelivery` messages (or `getCurrentTime()` polled every 50 ms when there are none); **only fresh values are used** (when the value changes), stamped with `performance.now()` when they arrive.
+- What the listener hears is `getOutputTimestamp()` (output latency included) mapped to the track offset. Drift = heard − video − nudge, **median of the last 5**; **resync above 150 ms, at most every 2 s** (stop the sources, restart at the video's time).
+- Sound starts only when the state is `PLAYING`, the video id is the scene's (not an ad) and the time is inside the range; the first fresh value after a start is skipped (it can be stale).
+- `voice.m4a` plays through its own gain, opened only around lines of characters not in `voiced` (merged gates, 40 ms ramps).
+- If the video hasn't started 2.5 s after the tap, a "▶ Atinge video-ul ca să pornească scena" button lets the tap reach the iframe.
+- The pure helpers (`median`, `DriftMeter`, `activeLines`, `voiceGates`) are tested in Node (`test/player-test.mjs`).
 
 - **Video:**
   - YouTube player options: `{controls:0, disablekb:1, playsinline:1, rel:0, iv_load_policy:3, fs:0, origin: location.origin}`.
@@ -263,23 +298,27 @@ sp.stop();
 | `GET /api/state?code&v&pid&token` | room | long poll; returns public state + `me` (your character, your takes) |
 | `POST /api/action` | room | see section 4 |
 | `PUT/GET /api/rec` | room | takes in R2 |
-| `GET /api/media/<id>/bg.m4a` | anyone with the id | background track from R2, `cache-control: public, max-age=31536000, immutable`, supports `Range` |
-| `GET /api/ai` | anyone | AI chain status (from Impostor) |
+| `GET/HEAD /api/media/<id>/(bg\|voice).m4a` | anyone with the id | scene tracks from R2, `cache-control: public, max-age=31536000, immutable`, supports `Range` (**done**) |
+| `GET /api/scenes/<id>` | anyone with the id | the scene for the dev page: `{id, videoId, start, end, n, lang, title, status, chars, lines, duration, checks, ai, …}` (**done**) |
+| `GET /api/ai` | anyone | AI chain status; `POST {test}` asks one provider (**done**) |
 | `GET /api/factory/needs` | factory | `{2: 12, 3: 30, …}`: scenes missing per player count (target 40 `ready` each for n = 2…8) |
 | `POST /api/factory/known` | factory | `{ids:[…]}` → which video ids are already used or rejected |
 | `POST /api/factory/ideas` | factory | `{n, count}` → AI-suggested famous scenes with n speakers: `[{movie, year, scene, characters, query}]` |
-| `POST /api/factory/scene` | factory | multipart: `scene.json` + `bg.m4a`; see below |
-| `POST /api/factory/reject` | factory | remember a video id that failed, so it isn't tried again |
-| `POST /api/factory/status` | factory | report the download chain's state, shown at `GET /api/factory/status` |
+| `POST /api/factory/scene` | factory | multipart: `scene` (JSON) + `bg` + `voice` (m4a); see below (**done**) |
+| `POST /api/factory/reject` | factory | `{videoId, reason}`: remember a video that gave no scene (**done**) |
+| `POST /api/factory/status` | factory | `{rows:[{name, until, ok, failed, err}]}`: the download chain's state (**done**) |
+| `GET /api/factory/status` | **anyone** | chain state, scene counts by status and n, reject count; never ids (**done**) |
 
-All `/api/factory/*` routes need `Authorization: Bearer <FACTORY_KEY>`. `FACTORY_KEY` is a Pages secret (`wrangler pages secret put FACTORY_KEY --project-name dub-it`) and a GitHub Actions secret.
+All `/api/factory/*` routes except `GET /api/factory/status` need `Authorization: Bearer <FACTORY_KEY>` (503 when the secret is missing, 401 for a wrong key, compared in constant time). `FACTORY_KEY` is a Pages secret (`wrangler pages secret put FACTORY_KEY --project-name dub-it`) and a GitHub Actions secret.
 
-**`POST /api/factory/scene` on the server:**
-1. Validate the scene: `n` speakers, line times inside the duration, bg size under 3 MB.
-2. **Name the characters.** `ask()` gets the video title, the channel, and the speaker-labelled transcript, and answers with one name per speaker. Fall back to "Character 1", "Character 2" (RO "Personajul 1"). Mention the movie in the prompt; names must be short (≤ 16 characters).
-3. **Translate** each line to Romanian with `ask()` (plain spoken Romanian, keep it about as long as the original so it fits the timing), unless `lang` is `ro`.
-4. Pick character colours from the palette.
-5. Write `scenes/<id>/bg.m4a` to R2 and insert the row with `status = 'ready'`.
+**`POST /api/factory/scene` on the server** (`lib/factory-api.js`):
+1. Validate: `source:'yt'`, an 11-character video id, 15–90 s, 1–200 lines with times inside the scene, speakers numbered 0… with no gaps (≤ 10), the server works out the roles itself and `n` must be 2–8; each audio part 1 KB–3 MB.
+2. Same video with an overlapping window already saved → return that scene's id with `dup: true`.
+3. **Name the characters** and **translate** at the same time, both with `ask()`, under one 80 s deadline:
+   - Names: video title, channel and the speaker-labelled transcript in; JSON `{title: "Movie (Year): short scene name", names: [...]}` out, one distinct name per speaker, ≤ 16 characters. Fallback: "Character N" with `fallback: true`, and the video title.
+   - Romanian: numbered lines in, the same numbers out, plain spoken Romanian about as long as the original. Skipped when `lang` is `ro`; on failure the scene is saved without `ro`.
+4. Colours from a 10-colour palette.
+5. Write `scenes/<id>/bg.m4a` and `voice.m4a` to R2, insert the row with `status = 'ready'`.
 
 ## 8. The scene factory (`factory/`, GitHub Actions, CPU only)
 
@@ -288,44 +327,51 @@ All `/api/factory/*` routes need `Authorization: Bearer <FACTORY_KEY>`. `FACTORY
 - Cloudflare can't run the AI models (voice removal, speech recognition), so they run on GitHub Actions. It's free, it runs on a schedule, and it's already deploying the games. Nothing runs on Vlad's PC.
 - GitHub runners have no GPU, so the models are chosen to be fast on a normal processor.
 
-### Workflow `.github/workflows/factory.yml`
+### Workflow `.github/workflows/factory.yml` ("Make scenes")
 
 ```yaml
 on:
-  schedule: [{ cron: "0 2 * * *" }]          # nightly, 04:00 Romanian time
   workflow_dispatch:
     inputs:
-      url: { description: "Optional: one YouTube URL to turn into scenes", required: false }
+      url: { description: "YouTube link(s), separated by spaces", required: true }
+  # phase 3: schedule: [{ cron: "0 2 * * *" }]   (nightly, 04:00 Romanian time) → factory.py run
 jobs:
   make-scenes:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    steps: checkout → setup-python 3.12 (pip cache) → setup-deno (for the YouTube token plugin)
-           → apt ffmpeg → actions/cache for ~/.cache/torch, ~/.cache/huggingface, model files
-           → pip install -r factory/requirements.txt
-           → python factory/factory.py run --budget 45m   (or: add "$URL")
+    concurrency: factory
+    steps: checkout → check secrets → setup-python 3.12 → compileall + unit tests → setup-uv → setup-deno
+           → apt ffmpeg → bgutil script (git clone at the pinned tag, deno install)
+           → restore the newest model cache → uv pip install --system --torch-backend=cpu -r factory/requirements.txt
+           → python factory/factory.py add "$URLS" --budget 45m
+           → save a new model cache only if model files changed (a cache key can't be overwritten)
 ```
 
 Secrets:
 - `FACTORY_KEY`
-- `HF_TOKEN`: a free Hugging Face account that has accepted the terms of `pyannote/speaker-diarization-community-1`. Set up with Claude in Chrome.
-- `YT_COOKIES` (optional; see the download chain).
+- `HF_TOKEN`: a Hugging Face **read** token from an account that has accepted the terms of `pyannote/speaker-diarization-community-1`. The factory checks this first and stops at once with a clear message if access is missing.
+- `YT_COOKIES`: cookies.txt from a spare Google account (exported in a private window that was then closed). **Required in practice**; see the download chain.
 
-Budget:
-- About 10 min of CPU per video, so 4–5 videos and about 10 scenes a night.
-- 40 scenes × 7 player counts = 280 scenes, which fills in about a month.
-- A private repo gets 2,000 free minutes a month; the factory uses about 1,350 and deploys about 50. If that's too tight, make the repo public (unlimited minutes; no secrets are in the code).
+Budget (measured 2026-12-11 on a private repo's 2-core runner, a 2.3-minute clip):
+- download 10 s · voice removal (htdemucs) 113 s · WhisperX words 142 s (first run includes the model download) · pyannote 173 s · leak tests 28 s · encode + upload 10 s → **about 8 minutes per 2–3 minute clip**, plus about 2 minutes of setup per run.
+- So a 45-minute run does about 5 clips. pyannote is the slowest step: run it on the clip's speech parts only if this gets tight.
+- A private repo gets 2,000 free minutes a month. If that's too tight, make the repo public (unlimited minutes, 4 cores; no secrets are in the code).
 
 ### Download chain (`factory/fetch.py`)
 
 Each method is tried in turn. A method that fails rests (stored via `/api/factory/status`, the same idea as Impostor's AI chain), and the chain's state can be seen at `GET /api/factory/status`.
 
-1. **yt-dlp + `bgutil-ytdlp-pot-provider`** (script mode, needs Deno or Node). It makes YouTube "proof of origin" tokens and gets past most "Sign in to confirm you're not a bot" blocks. Audio only: `-f bestaudio -x --audio-format wav`.
-2. **yt-dlp + `YT_COOKIES`** (optional): a cookies.txt from a spare Google account, for when GitHub's addresses are blocked anyway.
-3. **Public Invidious / Piped / cobalt-style instances** (no key; often down; the list lives in `sources.json`).
-4. **Internet Archive public-domain films** (archive.org never blocks). These scenes get `source: 'ia'` and play from the MP4 file in a `<video>` element instead of YouTube.
+1. **yt-dlp + `bgutil-ytdlp-pot-provider`** (2.0.2, script mode with Deno). It makes YouTube "proof of origin" tokens. Audio only: `-f bestaudio/best`, then ffmpeg makes a 44.1 kHz stereo WAV.
+2. **yt-dlp + the plugin + `YT_COOKIES`**: a cookies.txt from a spare Google account.
+3. **Public Invidious / Piped / cobalt-style instances** (no key; often down; the list lives in `sources.json`). Phase 3.
+4. **Internet Archive public-domain films** (archive.org never blocks). These scenes get `source: 'ia'` and play from the MP4 file in a `<video>` element instead of YouTube. Phase 3.
 
-Phase 1 starts by testing steps 1–2 on GitHub Actions, because whether YouTube blocks GitHub's servers decides how much the chain matters.
+**What the download test found (2026-12-11, `yt-probe.yml`, 5 runs on different GitHub runners):**
+- Every method without cookies fails with "Sign in to confirm you're not a bot": plain yt-dlp, yt-dlp + the token plugin, and the plugin with the `mweb`/`tv`/`web_safari` and `web_embedded`/`android_vr`/`tv_simply` clients. The plugin loads fine (`bgutil:script-deno-2.0.2` is listed) but makes no tokens, because YouTube blocks the address before any token is asked for.
+- **With `YT_COOKIES` it works.** Search (`ytsearch5:`) works without cookies.
+- yt-dlp (2026.12.06) needs Deno for YouTube.
+- Downloading with cookies sometimes fails for a few minutes (the error message is empty). `fetch.py` then retries once straight from the link, logs yt-dlp's last lines, and the video is not rejected ("download blocked"), so it can be pasted again.
+- Method 1 is kept first (it costs about 5 s per video) so the factory notices if YouTube stops blocking. If the cookies stop working ("cookies are no longer valid"), export them again from the spare account.
 
 ### One run (`python factory/factory.py run --budget 45m`)
 
@@ -344,27 +390,29 @@ Phase 1 starts by testing steps 1–2 on GitHub Actions, because whether YouTube
    - Pyannote `speaker-diarization-community-1` gives speaker labels (`min_speakers=2, max_speakers=10`). Running it on the clean dialogue track instead of the full mix gives much better results.
    - Merge words into lines: same speaker, gaps under 0.6 s. Split lines longer than 6 s at sentence ends.
 6. **Cut scenes** (`cut.py`): slide a window of 20–75 s that starts and ends in a pause (≥ 0.5 s without speech). A window is kept only if:
-   - it has exactly n speakers,
-   - every speaker has ≥ 2 lines or ≥ 3 s of speech,
+   - it has **2–8 roles** (speakers with ≥ 2 lines or ≥ 3 s of speech) and at most 10 speakers (small extras are fine: they keep their original voice),
    - no speaker has more than 70% of the lines,
+   - **the speaker never changes mid-sentence**: a new speaker less than 0.25 s after a line that doesn't end in `.?!…—` means diarization split one voice in two (seen on the first real clip: a monologue was cut into two "characters" mid-sentence),
    - at least 35% of the window is speech.
 
-   Prefer windows with more back-and-forth. One video can give several scenes that don't overlap, for different n.
+   Prefer windows with more back-and-forth (speaker changes per minute, plus a bonus for 30–60 s and for more roles). One video can give up to 5 scenes that don't overlap.
 7. **Quality checks** (automatic, no human review):
    - **Voice leak:** run Whisper on the window's `background.wav`. More than 2 words heard with confidence above 0.5 means voices leaked: retry with the fallback separator, otherwise reject.
    - Speaker overlap (two talking at once) under 10% of speech time.
    - Average Whisper word confidence ≥ 0.6. Detected language is stored as `lang`.
    - Players' "Scene didn't work" reports catch what slips through.
 8. **Encode and send:**
-   - Cut the background with `ffmpeg -ss … -to … -c:a aac -b:a 96k`, with 0.3 s fades.
+   - Cut the background (`bg.m4a`, AAC 96k stereo, 0.3 s fades) and the dialogue stem (`voice.m4a`, AAC 64k mono) **inside the filter** (`atrim=…,asetpts=PTS-STARTPTS,afade…`). With `-ss` after `-i` the fades ran on the file's own timeline and the first scene came out as pure silence.
+   - **Every encoded track is decoded again and checked**: same length as the window (±0.15 s) and not much quieter than the source. A broken track never reaches the server.
    - Measure each line's RMS in `dialogue.wav` → `gain`.
    - `POST /api/factory/scene`.
-   - Failures go to `POST /api/factory/reject` with the reason.
+   - Videos that give no scene go to `POST /api/factory/reject` with the reason. Download blocks and our own crashes don't reject the video.
 9. **Weekly:** re-check every `ready` YouTube scene with oEmbed (`https://www.youtube.com/oembed?url=…`). A 401/404 means the video is not embeddable or gone, so set `status = 'broken'`.
 
 ### By hand
 
-- Actions tab → "Make scenes" → "Run workflow" → paste a YouTube URL. This works from a phone too.
+- Actions tab → "Make scenes" → "Run workflow" → paste one or more YouTube URLs (spaces between them). This works from a phone too. Pasted videos may be up to 10 minutes long; videos that already have scenes are skipped; rejected ones are tried again.
+- The run's summary page lists, per video: the download method, language, words, lines and speakers, why windows were turned down, each new scene with a `dev.html?scene=<id>` link and its checks, and the time per step.
 - Later: an admin box on the site can do the same through the GitHub API (`repository_dispatch`, with a fine-grained token as a Pages secret).
 
 ### Optional speed-up
@@ -409,7 +457,7 @@ In `C:\Users\Game\vlads-games`:
 
 | Risk | What we do |
 |---|---|
-| YouTube blocks downloads from GitHub's servers | The download chain (section 8). Internet Archive films keep the library growing, and existing scenes keep working. |
+| YouTube blocks downloads from GitHub's servers | **It does (tested 2026-12-11).** Cookies from a spare account get through; if Google flags that account, export cookies from another one. Internet Archive films (phase 3) keep the library growing, and existing scenes keep working either way (only downloads are blocked, never playback). |
 | Ads in the embedded player | Audio only starts once the real video is playing inside the scene's range. |
 | A video can't be embedded in Romania, or was removed | YouTube error → scene marked broken at once → the room picks another. Weekly oEmbed re-check. |
 | Voices leak into the background | Whisper leak check + fallback separator + player reports. |

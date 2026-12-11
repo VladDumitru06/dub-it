@@ -1,23 +1,47 @@
 # Dub It 🎬🎙️
 
-A party game for Vlad's Games. Everyone joins a room from their phone. The game picks a movie scene with **exactly as many speaking characters as there are players**, and each player gets one character. Players watch the scene, then record their character's lines (they can listen back and redo a line before submitting). At the end the whole scene plays with everyone's voices dubbed in.
+A party game for Vlad's Games. Everyone joins a room from their phone. The game picks a movie scene with **at least as many speaking characters as there are players**, and each player gets one character (characters nobody plays keep their original voice). Players watch the scene, then record their character's lines (they can listen back and redo a line before submitting). At the end the whole scene plays with everyone's voices dubbed in.
 
-**Status:** placeholder page. The project setup and deploy pipeline are done. The game is built next, following **[PLAN.md](PLAN.md)**.
+**Status:** phase 1 (the scene factory and the scene preview page). The game itself is phase 2. See **[PLAN.md](PLAN.md)**.
 
-Live: https://dub-it.pages.dev · Health check: https://dub-it.pages.dev/api/health
+Live: https://dub-it.pages.dev · Health check: https://dub-it.pages.dev/api/health · Factory state: https://dub-it.pages.dev/api/factory/status
 
 ## How it's built
 
 - **Site:** `public/`, plain HTML/JS with no build step.
+  - `scene-player.js`: the sync engine. It plays YouTube muted with our own background track in time with it, and opens the original voices only for characters nobody plays.
+  - `dev.html?scene=<id>`: the scene preview. It has original and dubbed modes, subtitles, and the live gap between sound and picture.
 - **API:** Cloudflare Pages Functions. `functions/api/[[path]].js` hands every `/api/*` request to `lib/api.js`.
+  - `lib/scenes.js`: the scene catalog and the media route (`GET /api/media/<id>/bg.m4a`, with Range support).
+  - `lib/factory-api.js`: the routes the factory calls. Saving a scene also uses AI to name the characters and translate the lines to Romanian.
+  - `lib/ai.js`: the free AI chain from Impostor.
 - **Data:**
   - D1 database `dub-it-db` (binding `DB`): rooms and the scene catalog.
-  - R2 bucket `dub-it-media` (binding `MEDIA`): scene background tracks, plus players' recordings under `rec/`, which a lifecycle rule deletes after 1 day.
-- **Scenes:** the video plays from embedded YouTube and a "voices removed" track plays in sync. Scenes are made automatically by a nightly GitHub Actions job (`factory/`, still to come). See PLAN.md.
+  - R2 bucket `dub-it-media` (binding `MEDIA`): the scenes' tracks (`scenes/<id>/bg.m4a` and `voice.m4a`), plus players' recordings under `rec/`, which a lifecycle rule deletes after 1 day.
+- **Scene factory:** `factory/` (Python), run by GitHub Actions on GitHub's servers, never on a home PC. It works through these steps:
+  1. downloads the audio (yt-dlp with cookies);
+  2. removes the voices (Demucs, plus BS-RoFormer when voices leak through);
+  3. works out who says what (WhisperX and pyannote);
+  4. cuts 20–75 s scenes and checks them;
+  5. uploads them.
+
+## Making scenes by hand
+
+GitHub → Actions → **Make scenes** → Run workflow → paste one or more YouTube links, separated by spaces. Each clip takes about 5–8 minutes. The run's summary page lists every new scene with a link to `dev.html?scene=<id>`. A video that gives no scene is remembered as rejected, with the reason.
+
+Repository secrets the factory needs:
+
+| Secret | What |
+|---|---|
+| `FACTORY_KEY` | Shared with the Pages project (same name). The factory sends it as `Authorization: Bearer …` |
+| `HF_TOKEN` | A Hugging Face **read** token from an account that accepted the terms of `pyannote/speaker-diarization-community-1` |
+| `YT_COOKIES` | cookies.txt from a spare Google account. YouTube blocks GitHub's servers without it. Copy it again if downloads start failing with "Sign in to confirm you're not a bot" |
+
+Other workflows: **Factory tests** (the Python unit tests, on every push that changes `factory/`, on any branch) and **YouTube download test** (tries each download method from GitHub's servers).
 
 ## Deploy
 
-Every push to `main` runs `.github/workflows/deploy.yml`: test, then `wrangler pages deploy public`, then it waits until `/api/health` answers ok. It needs the repository secret `CLOUDFLARE_API_TOKEN`.
+Every push to `main` runs `.github/workflows/deploy.yml`: test, then `wrangler pages deploy public`, then it waits until `/api/health` answers ok. It needs the repository secret `CLOUDFLARE_API_TOKEN`. Pages secrets: `FACTORY_KEY`; optionally `GROQ_API_KEY` / `GEMINI_API_KEY` as backups for the AI chain (Workers AI works without them).
 
 By hand (wrangler 4 needs Node 22; with Node 20 use `wrangler@3`):
 
@@ -28,6 +52,14 @@ npx wrangler@3 pages deploy public --project-name dub-it --branch main
 ## Local development
 
 ```sh
-node test/api-test.mjs           # API tests, in-memory D1/R2, no network
+node test/api-test.mjs           # API + sync-engine tests, in-memory D1/R2, no network
 npx wrangler@3 pages dev public  # site + API on http://localhost:8788 (local D1/R2)
+```
+
+Python is not needed locally. New factory code goes to the `factory` branch first, where the **Factory tests** workflow runs it. It reaches `main` only once it's green.
+
+To turn off a bad scene:
+
+```sh
+npx wrangler@3 d1 execute dub-it-db --remote --command "UPDATE scenes SET status = 'off' WHERE id = '<id>'"
 ```

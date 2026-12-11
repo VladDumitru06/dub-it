@@ -14,3 +14,7 @@ database_id = "f8d79930-13df-4bdf-830a-73970660b466"
 [[r2_buckets]]
 binding = "MEDIA"
 bucket_name = "dub-it-media"
+
+# Workers AI names the characters and translates the lines (lib/ai.js, the free AI chain from Impostor).
+[ai]
+binding = "AI"

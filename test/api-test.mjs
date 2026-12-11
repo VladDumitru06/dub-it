@@ -1,13 +1,25 @@
-// API tests against in-memory D1 and R2 (silent, no network): node test/api-test.mjs
+// API tests against in-memory D1 and R2 and fake AIs (silent, no network): node test/api-test.mjs
 import assert from 'node:assert/strict';
-import { mockD1, mockR2 } from './mocks.mjs';
+import { mockD1, mockR2, mockAI, mockFetch } from './mocks.mjs';
 import { handle, VERSION } from '../lib/api.js';
+import { parseRange, roleFlags } from '../lib/scenes.js';
+import { parseNames, parseNumbered, shortName, checkScene } from '../lib/factory-api.js';
 
+const net = mockFetch();
+globalThis.fetch = net.fetch; // the other AI services are fake too: no network
+
+const KEY = 'test-factory-key-0123456789';
 const ctx = { waitUntil: () => {} };
-const call = async (env, method, path) => {
-  const r = await handle(new Request('http://x' + path, { method }), env, ctx);
-  return { status: r.status, body: await r.json(), headers: r.headers };
+const newEnv = (extra = {}) => ({ DB: mockD1(), MEDIA: mockR2(), AI: mockAI(), FACTORY_KEY: KEY, ...extra });
+const call = async (env, method, path, { body, headers = {}, raw = false } = {}) => {
+  const init = { method, headers: { ...headers } };
+  if (body !== undefined) { init.body = JSON.stringify(body); init.headers['content-type'] = 'application/json'; }
+  const r = await handle(new Request('http://x' + path, init), env, ctx);
+  if (raw) return r;
+  const text = await r.text();
+  return { status: r.status, body: text ? JSON.parse(text) : null, headers: r.headers };
 };
+const auth = { authorization: 'Bearer ' + KEY };
 
 // ---- health: both bindings answer ----
 {
@@ -39,13 +51,319 @@ const call = async (env, method, path) => {
 
 // ---- unknown routes ----
 {
-  const r = await call({ DB: mockD1(), MEDIA: mockR2() }, 'GET', '/api/nope');
+  const r = await call(newEnv(), 'GET', '/api/nope');
   assert.equal(r.status, 404);
   assert.equal(r.body.error, 'Not found');
 }
 {
-  const r = await call({ DB: mockD1(), MEDIA: mockR2() }, 'POST', '/api/health');
+  const r = await call(newEnv(), 'POST', '/api/health');
   assert.equal(r.status, 404, 'health is GET only');
+}
+
+// ---- pure helpers ----
+assert.deepEqual(parseRange('bytes=0-99', 4000), { start: 0, end: 99 });
+assert.deepEqual(parseRange('bytes=3990-', 4000), { start: 3990, end: 3999 });
+assert.deepEqual(parseRange('bytes=-50', 4000), { start: 3950, end: 3999 });
+assert.deepEqual(parseRange('bytes=-5000', 4000), { start: 0, end: 3999 }, 'a suffix longer than the file is the whole file');
+assert.deepEqual(parseRange('bytes=100-99999', 4000), { start: 100, end: 3999 }, 'the end is clamped');
+assert.equal(parseRange('bytes=4000-', 4000), 'unsatisfiable');
+assert.equal(parseRange('bytes=-0', 4000), 'unsatisfiable');
+assert.equal(parseRange('bytes=0-1,5-6', 4000), null, 'several ranges: send the whole file');
+assert.equal(parseRange('items=0-1', 4000), null);
+assert.equal(parseRange('bytes=9-3', 4000), null);
+assert.deepEqual(roleFlags([{ s: 0, t0: 0, t1: 1 }, { s: 0, t0: 2, t1: 3 }, { s: 1, t0: 4, t1: 7.5 }, { s: 2, t0: 8, t1: 9 }], 3), [true, true, false],
+  '2 lines, or 3+ s, make a role; one short line does not');
+assert.equal(shortName('Rick'), 'Rick');
+assert.equal(shortName('Professor Dumbledore'), 'Dumbledore');
+assert.equal(shortName('**Ilsa**'), 'Ilsa');
+assert.equal(shortName('Supercalifragilistic Expialidociousness'), 'Supercalifragili');
+assert.deepEqual(parseNames('Here you go: {"title":"Casablanca (1942): Goodbye","names":["Rick","Ilsa"]}', 2), { names: ['Rick', 'Ilsa'], title: 'Casablanca (1942): Goodbye' });
+assert.equal(parseNames('{"names":["Rick"]}', 2), null, 'one name per speaker');
+assert.equal(parseNames('{"names":["Rick","rick"]}', 2), null, 'names must differ');
+assert.equal(parseNames('no json here', 2), null);
+assert.deepEqual(parseNames('{"names":["A","B"],"title":""}', 2), { names: ['A', 'B'], title: null });
+assert.deepEqual(parseNumbered('Sigur:\n1. Bună.\n2) [S2] Ce faci?\n3: „Hai acasă.”', 3), ['Bună.', 'Ce faci?', 'Hai acasă.']);
+assert.equal(parseNumbered('1. Bună.\n3. Hai.', 3), null, 'every line is needed');
+
+// ---- a scene as the factory sends it ----
+const VID = 'dQw4w9WgXcQ';
+const sceneJson = (over = {}) => ({
+  source: 'yt', videoId: VID, start: 61.2, end: 104.9, lang: 'en',
+  video: { title: "Casablanca (1942) - Here's Looking at You Scene", channel: 'Movieclips', duration: 182 },
+  lines: [
+    { s: 1, t0: 4.6, t1: 6.1, text: 'Rick, what about us?', gain: 0.18 },
+    { s: 0, t0: 1.84, t1: 3.9, text: "Here's looking at you,   kid.", gain: 0.21 },
+    { s: 0, t0: 7, t1: 9.5, text: "We'll always have Paris.", gain: 0.2 },
+    { s: 1, t0: 10, t1: 12, text: 'I said I would never leave you.', gain: 0.19 },
+    { s: 2, t0: 13, t1: 13.8, text: 'Boarding!', gain: 0.3 }, // an extra: one short line, keeps the original voice
+  ],
+  checks: { leakWords: 0, overlap: 0.02, conf: 0.81, separator: 'htdemucs' },
+  ...over,
+});
+const bytes = (n, seed = 1) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * seed + 7) & 255; return b; };
+const BG = bytes(4000, 1);
+const VOICE = bytes(3000, 3);
+async function postScene(env, s, { key = KEY, bg = BG, voice = VOICE } = {}) {
+  const fd = new FormData();
+  if (s !== undefined) fd.append('scene', typeof s === 'string' ? s : JSON.stringify(s));
+  if (bg) fd.append('bg', new Blob([bg], { type: 'audio/mp4' }), 'bg.m4a');
+  if (voice) fd.append('voice', new Blob([voice], { type: 'audio/mp4' }), 'voice.m4a');
+  const r = await handle(new Request('http://x/api/factory/scene', { method: 'POST', body: fd, headers: key ? { authorization: 'Bearer ' + key } : {} }), env, ctx);
+  return { status: r.status, body: await r.json() };
+}
+
+// ---- factory key ----
+{
+  const env = newEnv();
+  assert.equal((await postScene(env, sceneJson(), { key: null })).status, 401, 'no key');
+  assert.equal((await postScene(env, sceneJson(), { key: 'wrong' })).status, 401, 'wrong key');
+  assert.equal((await postScene(env, sceneJson(), { key: KEY + 'x' })).status, 401, 'longer key');
+  for (const route of ['known', 'reject', 'status']) {
+    assert.equal((await call(env, 'POST', '/api/factory/' + route, { body: {} })).status, 401, route + ' needs the key');
+  }
+  const noKey = newEnv({ FACTORY_KEY: undefined });
+  const r = await postScene(noKey, sceneJson());
+  assert.equal(r.status, 503, 'without the FACTORY_KEY secret the factory is closed');
+  assert.match(r.body.error, /FACTORY_KEY/);
+  assert.equal(env.DB._scenes.size, 0);
+  assert.equal(env.MEDIA.store.size, 0);
+  assert.equal((await call(env, 'GET', '/api/factory/status')).status, 200, 'the status page is open');
+  assert.equal((await call(env, 'GET', '/api/factory/scene', { headers: auth })).status, 404);
+}
+
+// ---- saving a scene: AI names, title and Romanian lines ----
+const env = newEnv();
+let sceneId;
+{
+  const r = await postScene(env, sceneJson());
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  sceneId = r.body.id;
+  assert.match(sceneId, /^[0-9a-f]{10}$/);
+  assert.equal(r.body.n, 2, 'two roles: the extra with one short line is not one');
+  assert.equal(r.body.speakers, 3);
+  assert.deepEqual(r.body.chars, ['Rick', 'Ilsa', 'Sam']);
+  assert.equal(r.body.ro, true);
+  assert.deepEqual(r.body.ai, { names: 'cloudflare', ro: 'cloudflare' });
+  assert.equal(env.AI.calls, 2, 'one call for the names, one for the translation');
+  const namesPrompt = env.AI.prompts.find((p) => /re-dub/.test(p.system)).user;
+  assert.match(namesPrompt, /Video title: Casablanca/);
+  assert.match(namesPrompt, /Channel: Movieclips/);
+  assert.match(namesPrompt, /S1: Here's looking at you, kid\.\nS2: Rick, what about us\?/, 'the transcript is in time order, spaces tidied');
+
+  const row = env.DB._scenes.get(sceneId);
+  assert.equal(row.status, 'ready');
+  assert.equal(row.n, 2);
+  assert.equal(row.video_id, VID);
+  assert.equal(row.start, 61.2);
+  assert.equal(row.end, 104.9);
+  assert.equal(row.title, 'Casablanca (1942): At the airport');
+  const data = JSON.parse(row.data);
+  assert.equal(data.duration, 43.7);
+  assert.deepEqual(data.chars.map((c) => [c.name, c.role]), [['Rick', true], ['Ilsa', true], ['Sam', false]]);
+  assert.deepEqual(data.chars.map((c) => c.color), ['#ff4d6d', '#ffd23f', '#3ee8d4']);
+  assert.deepEqual(data.lines.map((l) => l.c), [0, 1, 0, 1, 2], 'lines sorted by time');
+  assert.deepEqual(data.lines[0], { c: 0, t0: 1.84, t1: 3.9, text: "Here's looking at you, kid.", gain: 0.21, ro: "RO Here's looking at you, kid." });
+  assert.equal(data.checks.separator, 'htdemucs');
+
+  const bg = env.MEDIA.store.get(`scenes/${sceneId}/bg.m4a`);
+  const voice = env.MEDIA.store.get(`scenes/${sceneId}/voice.m4a`);
+  assert.deepEqual(new Uint8Array(bg.body), BG);
+  assert.deepEqual(new Uint8Array(voice.body), VOICE);
+  assert.equal(bg.httpMetadata.contentType, 'audio/mp4');
+}
+
+// ---- reading it back ----
+{
+  const r = await call(env, 'GET', '/api/scenes/' + sceneId);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.videoId, VID);
+  assert.equal(r.body.source, 'yt');
+  assert.equal(r.body.start, 61.2);
+  assert.equal(r.body.end, 104.9);
+  assert.equal(r.body.duration, 43.7);
+  assert.equal(r.body.n, 2);
+  assert.equal(r.body.lines.length, 5);
+  assert.equal(r.body.chars[2].role, false);
+  assert.equal((await call(env, 'GET', '/api/scenes/0123456789')).status, 404);
+  assert.equal((await call(env, 'GET', '/api/scenes/nope')).status, 404);
+}
+
+// ---- the background and voice tracks, with Range ----
+{
+  const url = `/api/media/${sceneId}/bg.m4a`;
+  let r = await call(env, 'GET', url, { raw: true });
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('content-type'), 'audio/mp4');
+  assert.equal(r.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  assert.equal(r.headers.get('accept-ranges'), 'bytes');
+  assert.equal(r.headers.get('content-length'), '4000');
+  assert.ok(r.headers.get('etag'));
+  assert.deepEqual(new Uint8Array(await r.arrayBuffer()), BG);
+
+  r = await call(env, 'GET', url, { raw: true, headers: { range: 'bytes=0-99' } });
+  assert.equal(r.status, 206);
+  assert.equal(r.headers.get('content-range'), 'bytes 0-99/4000');
+  assert.equal(r.headers.get('content-length'), '100');
+  assert.deepEqual(new Uint8Array(await r.arrayBuffer()), BG.slice(0, 100));
+
+  r = await call(env, 'GET', url, { raw: true, headers: { range: 'bytes=-50' } });
+  assert.equal(r.status, 206);
+  assert.equal(r.headers.get('content-range'), 'bytes 3950-3999/4000');
+  assert.deepEqual(new Uint8Array(await r.arrayBuffer()), BG.slice(3950));
+
+  r = await call(env, 'GET', url, { raw: true, headers: { range: 'bytes=5000-' } });
+  assert.equal(r.status, 416);
+  assert.equal(r.headers.get('content-range'), 'bytes */4000');
+
+  r = await call(env, 'GET', url, { raw: true, headers: { range: 'bytes=nonsense' } });
+  assert.equal(r.status, 200, 'a malformed range is ignored');
+  assert.equal((await r.arrayBuffer()).byteLength, 4000);
+
+  r = await call(env, 'HEAD', url, { raw: true });
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('content-length'), '4000');
+  assert.equal((await r.arrayBuffer()).byteLength, 0);
+
+  r = await call(env, 'GET', `/api/media/${sceneId}/voice.m4a`, { raw: true, headers: { range: 'bytes=10-19' } });
+  assert.equal(r.status, 206);
+  assert.deepEqual(new Uint8Array(await r.arrayBuffer()), VOICE.slice(10, 20));
+
+  assert.equal((await call(env, 'GET', `/api/media/${sceneId}/other.m4a`)).status, 404);
+  assert.equal((await call(env, 'GET', '/api/media/0123456789/bg.m4a')).status, 404);
+  assert.equal((await call(env, 'GET', '/api/media/../bg.m4a')).status, 404);
+  assert.equal((await call(env, 'POST', url)).status, 404);
+}
+
+// ---- the same stretch of the same video again: the existing scene, not a copy ----
+{
+  const calls = env.AI.calls;
+  const r = await postScene(env, sceneJson({ start: 70, end: 110 }));
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { id: sceneId, dup: true });
+  assert.equal(env.DB._scenes.size, 1);
+  assert.equal(env.AI.calls, calls, 'no AI work for a duplicate');
+  const other = await postScene(env, sceneJson({ start: 120, end: 160 }));
+  assert.notEqual(other.body.id, sceneId, 'another stretch of the same video is a new scene');
+  assert.equal(env.DB._scenes.size, 2);
+}
+
+// ---- what the factory sends is checked ----
+{
+  const e = newEnv();
+  const bad = async (s, re, opts) => {
+    const r = await postScene(e, s, opts);
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.match(r.body.error, re);
+  };
+  await bad(sceneJson({ videoId: 'short' }), /videoId/);
+  await bad(sceneJson({ source: 'vimeo' }), /source/);
+  await bad(sceneJson({ end: 70 }), /duration/);
+  await bad(sceneJson({ end: 200 }), /duration/);
+  await bad(sceneJson({ lang: 'English' }), /lang/);
+  await bad(sceneJson({ lines: [] }), /lines/);
+  await bad(sceneJson({ lines: [...sceneJson().lines, { s: 0, t0: 40, t1: 50, text: 'too late' }] }), /line 6: times/);
+  await bad(sceneJson({ lines: [...sceneJson().lines, { s: 0, t0: 20, t1: 21, text: '   ' }] }), /line 6: text/);
+  await bad(sceneJson({ lines: sceneJson().lines.map((l) => ({ ...l, s: l.s === 2 ? 3 : l.s })) }), /none missing/);
+  await bad(sceneJson({ lines: sceneJson().lines.map((l) => ({ ...l, s: 0 })) }), /1 speakers have a real part/);
+  await bad('{not json', /not valid JSON/);
+  await bad(undefined, /missing part: scene/);
+  await bad(sceneJson(), /missing file part: voice/, { voice: null });
+  await bad(sceneJson(), /bg: 100 bytes/, { bg: bytes(100) });
+  await bad(sceneJson(), /bg: 3145729 bytes/, { bg: bytes(3 * 1024 * 1024 + 1) });
+  const notForm = await call(e, 'POST', '/api/factory/scene', { headers: auth, body: sceneJson() });
+  assert.equal(notForm.status, 400);
+  assert.match(notForm.body.error, /multipart/);
+  assert.equal(e.DB._scenes.size, 0);
+  assert.equal(e.MEDIA.store.size, 0, 'nothing stored when the scene is refused');
+  assert.equal(e.AI.calls, 0);
+  assert.equal(checkScene(sceneJson({ lines: [{ s: 0, t0: 1, t1: 5, text: 'a' }, { s: 1, t0: 6, t1: 9.5, text: 'b' }] })).n, 2, 'one long line each is enough');
+}
+
+// ---- a Romanian scene is not translated ----
+{
+  const e = newEnv();
+  const r = await postScene(e, sceneJson({ lang: 'ro' }));
+  assert.equal(r.status, 200);
+  assert.equal(r.body.ro, true);
+  assert.equal(e.AI.calls, 1, 'only the names');
+  const data = JSON.parse(e.DB._scenes.get(r.body.id).data);
+  assert.equal(data.lines[0].ro, data.lines[0].text);
+  assert.equal(data.ai.ro, 'original');
+}
+
+// ---- every AI service down: the scene is still saved, with plain names and no translation ----
+{
+  const e = newEnv();
+  e.AI.fail = true;
+  const r = await postScene(e, sceneJson());
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.chars, ['Character 1', 'Character 2', 'Character 3']);
+  assert.equal(r.body.ro, false);
+  assert.deepEqual(r.body.ai, { names: null, ro: null });
+  const row = e.DB._scenes.get(r.body.id);
+  assert.equal(row.title, "Casablanca (1942) - Here's Looking at You Scene", 'the video title stands in');
+  const data = JSON.parse(row.data);
+  assert.ok(data.chars.every((c) => c.fallback === true));
+  assert.ok(data.lines.every((l) => l.ro === undefined));
+  assert.ok(net.calls.ovh > 0 && net.calls.pollinations > 0, 'the keyless services were tried too');
+  assert.ok(e.DB._ai.get('cloudflare').until > Date.now(), 'a failed service rests');
+}
+{
+  const e = newEnv();
+  e.AI.junk = true;
+  const r = await postScene(e, sceneJson());
+  assert.equal(r.status, 200);
+  assert.equal(r.body.chars[0], 'Character 1', 'an unusable answer counts as no answer');
+}
+
+// ---- known videos and rejects ----
+{
+  let r = await call(env, 'POST', '/api/factory/reject', { headers: auth, body: { videoId: 'aaaaaaaaaaa', reason: 'no scene: 1 speaker' } });
+  assert.equal(r.status, 200);
+  r = await call(env, 'POST', '/api/factory/reject', { headers: auth, body: { videoId: 'aaaaaaaaaaa', reason: 'voices leak' } });
+  assert.equal(env.DB._rejects.get('aaaaaaaaaaa').reason, 'voices leak', 'a second reject updates the reason');
+  r = await call(env, 'POST', '/api/factory/reject', { headers: auth, body: { videoId: 'x', reason: 'r' } });
+  assert.equal(r.status, 400);
+  r = await call(env, 'POST', '/api/factory/known', { headers: auth, body: { ids: [VID, 'aaaaaaaaaaa', 'bbbbbbbbbbb', 'bad id', 5] } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { used: [VID], rejected: ['aaaaaaaaaaa'] });
+  r = await call(env, 'POST', '/api/factory/known', { headers: auth, body: {} });
+  assert.deepEqual(r.body, { used: [], rejected: [] });
+}
+
+// ---- the download chain's state, and the open status page ----
+{
+  const t = Date.now();
+  let r = await call(env, 'POST', '/api/factory/status', { headers: auth, body: { rows: [{ name: 'dl:pot', until: t + 6 * 3600e3, failed: t, err: 'Sign in to confirm you are not a bot' }, { name: 'dl:cookies', until: 0, ok: t }] } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.saved, 2);
+  r = await call(env, 'GET', '/api/factory/status');
+  assert.ok(r.body.chain['dl:pot'].resting.startsWith('until '));
+  assert.equal(r.body.chain['dl:pot'].until, t + 6 * 3600e3);
+  assert.match(r.body.chain['dl:pot'].err, /not a bot/);
+  assert.equal(r.body.chain['dl:cookies'].resting, false);
+  assert.deepEqual(r.body.scenes, { ready: { 2: 2 } });
+  assert.equal(r.body.rejects, 1);
+  assert.ok(!JSON.stringify(r.body).includes(sceneId), 'no scene ids on the open page');
+
+  await call(env, 'POST', '/api/factory/status', { headers: auth, body: { rows: [{ name: 'dl:pot', until: 0, ok: t + 1 }] } });
+  r = await call(env, 'GET', '/api/factory/status');
+  assert.equal(r.body.chain['dl:pot'].resting, false);
+  assert.match(r.body.chain['dl:pot'].err, /not a bot/, 'the last error stays visible after a success');
+  assert.ok(r.body.chain['dl:pot'].lastOk);
+  r = await call(env, 'POST', '/api/factory/status', { headers: auth, body: { rows: [{ name: 'DROP TABLE' }] } });
+  assert.equal(r.status, 400);
+}
+
+// ---- AI chain status ----
+{
+  const r = await call(env, 'GET', '/api/ai');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.services[0].name, 'cloudflare');
+  assert.equal(r.body.services[0].ready, true);
+  assert.equal((await call(env, 'POST', '/api/ai', { body: { test: 'nope' } })).status, 400);
+  const t = await call(env, 'POST', '/api/ai', { body: { test: 'cloudflare' } });
+  assert.equal(t.body.ok, true);
 }
 
 console.log('All API tests passed.');

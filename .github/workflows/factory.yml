@@ -73,16 +73,23 @@ jobs:
           cd ~/bgutil-ytdlp-pot-provider/server
           deno install --allow-scripts=npm:canvas --frozen > /dev/null
 
-      # Whisper, pyannote, Demucs and BS-RoFormer weights (a few GB), kept between runs.
-      - name: Model cache
-        uses: actions/cache@v4
+      # Whisper, pyannote, Demucs and BS-RoFormer weights (a few GB), kept between runs. A cache entry can't be
+      # overwritten, so each run restores the newest one and saves a new one only if the model files changed.
+      - name: Model cache (restore)
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cache/huggingface
             ~/.cache/torch
             ~/.cache/audio-separator
-          key: factory-models-v1-${{ hashFiles('factory/requirements.txt') }}
-          restore-keys: factory-models-v1-
+          key: factory-models-v2-${{ github.run_id }}
+          restore-keys: factory-models-v2-
+
+      - name: List model files
+        run: |
+          mkdir -p ~/.cache/huggingface ~/.cache/torch ~/.cache/audio-separator
+          find ~/.cache/huggingface ~/.cache/torch ~/.cache/audio-separator -type f -size +1M | sort > /tmp/models-before.txt
+          echo "model files: $(wc -l < /tmp/models-before.txt), $(du -sh ~/.cache/huggingface ~/.cache/torch ~/.cache/audio-separator | awk '{print $1}' | paste -sd+)"
 
       - name: Install packages (CPU only)
         run: |
@@ -92,3 +99,20 @@ jobs:
 
       - name: Make scenes
         run: python factory/factory.py add "$URLS" --budget 45m
+
+      - name: Did the model files change?
+        id: models
+        if: always()
+        run: |
+          find ~/.cache/huggingface ~/.cache/torch ~/.cache/audio-separator -type f -size +1M | sort > /tmp/models-after.txt
+          if cmp -s /tmp/models-before.txt /tmp/models-after.txt; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; diff /tmp/models-before.txt /tmp/models-after.txt | sed -n "1,20p"; fi
+
+      - name: Model cache (save)
+        if: always() && steps.models.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.cache/torch
+            ~/.cache/audio-separator
+          key: factory-models-v2-${{ github.run_id }}

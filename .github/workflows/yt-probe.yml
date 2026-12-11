@@ -1,0 +1,114 @@
+# Can GitHub's servers download audio from YouTube? Run by hand (Actions → "YouTube download test" → Run workflow).
+# It tries plain yt-dlp, then yt-dlp with the bgutil "proof of origin" token plugin, and a YouTube search,
+# and writes a table of what worked to the run's summary page. Nothing is kept: the files are thrown away.
+name: YouTube download test
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "A YouTube URL to try (empty = the first search result for 'movieclips scene')"
+        required: false
+        default: ""
+
+env:
+  BGUTIL_VERSION: "2.0.2" # the pip plugin and the script it runs must be the same version
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      URL: ${{ inputs.url != '' && inputs.url || 'ytsearch1:movieclips scene' }}
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # yt-dlp needs a JavaScript runtime for YouTube; Deno is the one it recommends. The plugin uses it too.
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Install yt-dlp
+        run: |
+          python -m pip install -q -U "yt-dlp[default]"
+          yt-dlp --version
+          mkdir -p "$RUNNER_TEMP/out"
+
+      - name: "1. Plain yt-dlp"
+        continue-on-error: true
+        run: |
+          set +e
+          yt-dlp -v --no-progress -f "bestaudio/best" -o "$RUNNER_TEMP/out/plain.%(ext)s" "$URL" > "$RUNNER_TEMP/1.log" 2>&1
+          echo $? > "$RUNNER_TEMP/1.rc"
+          tail -n 40 "$RUNNER_TEMP/1.log"
+
+      - name: "Search (no download)"
+        continue-on-error: true
+        run: |
+          set +e
+          yt-dlp --flat-playlist --print "%(id)s  %(duration)s s  %(title)s" "ytsearch5:movieclips scene" > "$RUNNER_TEMP/s.log" 2>&1
+          echo $? > "$RUNNER_TEMP/s.rc"
+          cat "$RUNNER_TEMP/s.log"
+
+      - name: Install the bgutil token plugin (script mode, Deno)
+        run: |
+          python -m pip install -q "bgutil-ytdlp-pot-provider==$BGUTIL_VERSION"
+          git clone -q --depth 1 --single-branch --branch "$BGUTIL_VERSION" https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git ~/bgutil-ytdlp-pot-provider
+          cd ~/bgutil-ytdlp-pot-provider/server
+          deno install --allow-scripts=npm:canvas --frozen
+
+      - name: "2. yt-dlp + token plugin"
+        continue-on-error: true
+        run: |
+          set +e
+          yt-dlp -v --no-progress -f "bestaudio/best" -o "$RUNNER_TEMP/out/pot.%(ext)s" \
+            --extractor-args "youtubepot-bgutilscript:server_home=$HOME/bgutil-ytdlp-pot-provider/server" \
+            "$URL" > "$RUNNER_TEMP/2.log" 2>&1
+          echo $? > "$RUNNER_TEMP/2.rc"
+          grep -E "PO Token Providers|Generating a|pot" "$RUNNER_TEMP/2.log" | head -n 20
+          tail -n 40 "$RUNNER_TEMP/2.log"
+
+      - name: "3. yt-dlp + token plugin, other player clients"
+        continue-on-error: true
+        run: |
+          set +e
+          yt-dlp -v --no-progress -f "bestaudio/best" -o "$RUNNER_TEMP/out/pot2.%(ext)s" \
+            --extractor-args "youtubepot-bgutilscript:server_home=$HOME/bgutil-ytdlp-pot-provider/server" \
+            --extractor-args "youtube:player_client=mweb,tv,web_safari" \
+            "$URL" > "$RUNNER_TEMP/3.log" 2>&1
+          echo $? > "$RUNNER_TEMP/3.rc"
+          grep -E "PO Token Providers|Generating a|pot" "$RUNNER_TEMP/3.log" | head -n 20
+          tail -n 40 "$RUNNER_TEMP/3.log"
+
+      - name: Summary
+        if: always()
+        run: |
+          row() { # name, number
+            rc=$(cat "$RUNNER_TEMP/$2.rc" 2>/dev/null || echo "?")
+            log="$RUNNER_TEMP/$2.log"
+            bot=$(grep -ciE "confirm you.?re not a bot|sign in to confirm" "$log" 2>/dev/null || true)
+            pot=$(grep -cE "Generating a .*PO Token" "$log" 2>/dev/null || true)
+            err=$(grep -m1 -E "^ERROR:" "$log" 2>/dev/null | cut -c1-180 | tr '|' '/')
+            if [ "$rc" = "0" ]; then res="✅ OK"; else res="❌ failed ($rc)"; fi
+            echo "| $1 | $res | ${bot:-0} | ${pot:-0} | ${err:-} |"
+          }
+          {
+            echo "## YouTube download test"
+            echo ""
+            echo "Input: \`$URL\` · yt-dlp $(yt-dlp --version)"
+            echo ""
+            echo "| Method | Result | Bot-check lines | PO tokens made | First error |"
+            echo "|---|---|---|---|---|"
+            row "1. Plain yt-dlp" 1
+            row "2. + token plugin" 2
+            row "3. + plugin, mweb/tv/web_safari" 3
+            row "Search (ytsearch5)" s
+            echo ""
+            echo "Files downloaded:"
+            echo '```'
+            ls -l "$RUNNER_TEMP/out" 2>/dev/null || echo "(none)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"

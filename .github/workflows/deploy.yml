@@ -7,7 +7,8 @@ on:
     branches: [main]
     paths-ignore:
       - "factory/**"
-      - ".github/workflows/factory.yml"
+      - ".github/workflows/factory*.yml"
+      - ".github/workflows/yt-probe.yml"
   workflow_dispatch:
 
 concurrency:

@@ -30,6 +30,11 @@ def log(*a):
     print(*a, flush=True)
 
 
+def code(text):
+    """Text as inline code in the summary, so <…> in error messages isn't taken for HTML."""
+    return '`' + str(text).replace('`', "'").replace('\n', ' ') + '`'
+
+
 def parse_budget(text):
     text = str(text).strip().lower()
     if text.endswith('m'):
@@ -214,13 +219,13 @@ def add(urls, budget):
         try:
             report.made += process(vid, chain, work, rep)
         except (Reject, fetch.VideoError) as e:
-            out.append(f'- ✗ **rejected:** {e}')
+            out.append(f'- ✗ **rejected:** {code(e)}')
             upload.reject(vid, str(e))
         except fetch.Blocked as e:
-            out.append(f'- ✗ **download blocked:** {e}')
+            out.append(f'- ✗ **download blocked:** {code(e)}')
         except Exception as e:  # noqa: BLE001 — our own bug: say so, don't reject the video
             traceback.print_exc()
-            out.append(f'- 💥 **crashed:** `{type(e).__name__}: {str(e)[:300]}` (see the log)')
+            out.append(f'- 💥 **crashed:** {code(f"{type(e).__name__}: {str(e)[:300]}")} (see the log)')
             report.crashed += 1
         finally:
             shutil.rmtree(work, ignore_errors=True)

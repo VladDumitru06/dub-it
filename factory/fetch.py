@@ -65,11 +65,21 @@ def classify(stderr):
 
 
 def first_error(stderr):
-    for l in stderr.splitlines():
+    """The first ERROR line (with the next line when the message continues there)."""
+    lines = stderr.splitlines()
+    for k, l in enumerate(lines):
         if l.startswith('ERROR'):
+            if len(l.strip()) < 12 and k + 1 < len(lines):
+                l = l.strip() + ' ' + lines[k + 1].strip()
             return l[:300]
     tail = [l for l in stderr.splitlines() if l.strip()]
     return (tail[-1] if tail else 'no output')[:300]
+
+
+def tail(stderr, n=12):
+    """The last lines of yt-dlp's output, for the log."""
+    lines = [l for l in stderr.splitlines() if l.strip()]
+    return '\n'.join('    | ' + l[:400] for l in lines[-n:])
 
 
 _cookies = None
@@ -144,15 +154,25 @@ class Chain:
         raise Blocked('no download method worked: ' + ' | '.join(tried))
 
     def audio(self, info, m, out_dir):
-        """Downloads the best audio with the method that got the details. Returns the file's path."""
+        """Downloads the best audio with the method that got the details. Returns the file's path. If that fails,
+        tries once more straight from the link (fresh stream addresses)."""
         out_dir = Path(out_dir)
         info_path = out_dir / 'info.json'
         info_path.write_text(json.dumps(info))
-        r = _ytdlp(m['args']() + ['--load-info-json', str(info_path), '-f', 'bestaudio/best', '-o', str(out_dir / 'source.%(ext)s')], timeout=600)
-        if r.returncode != 0:
+        out = ['-f', 'bestaudio/best', '-o', str(out_dir / 'source.%(ext)s')]
+        attempts = [['--load-info-json', str(info_path)], [f"https://www.youtube.com/watch?v={info.get('id')}"]]
+        for k, src in enumerate(attempts):
+            r = _ytdlp(m['args']() + src + out, timeout=600)
+            if r.returncode == 0:
+                break
             kind, err = classify(r.stderr), first_error(r.stderr)
+            self.log(f"  {m['name']} download ({'saved details' if k == 0 else 'link'}): {kind}: {err}")
+            self.log(tail(r.stderr))
             if kind == 'video':
                 raise VideoError(err)
+            for p in out_dir.glob('source.*'):
+                p.unlink(missing_ok=True)
+        else:
             self._note(m['name'], False, err, REST_BLOCKED if kind == 'blocked' else REST_OTHER)
             raise Blocked(f"{m['name']} download: {err}")
         files = [p for p in out_dir.glob('source.*') if p.suffix not in ('.part', '.json', '.ytdl')]

@@ -33,6 +33,8 @@ class Classify(unittest.TestCase):
     def test_anything_else(self):
         self.assertEqual(fetch.classify('ERROR: something odd'), 'other')
         self.assertEqual(fetch.first_error('debug\nERROR: first\nERROR: second'), 'ERROR: first')
+        self.assertEqual(fetch.first_error('ERROR:\n  HTTP Error 403: Forbidden\n'), 'ERROR: HTTP Error 403: Forbidden')
+        self.assertEqual(fetch.tail('a\n\nb\nc', 2), '    | b\n    | c')
 
 
 class Usable(unittest.TestCase):

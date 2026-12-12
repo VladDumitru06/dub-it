@@ -195,6 +195,47 @@ def scene_order(lines, w):
     return order
 
 
+def clip_context(lines, w, max_chars=6000):
+    """The whole clip's transcript for naming the characters: this scene's speakers as S1, S2, … (as in the scene),
+    other voices as X1, X2, …, and the scene marked. Too long: the lines nearest the scene."""
+    order = scene_order(lines, w)
+    others = {}
+
+    def label(s):
+        if s in order:
+            return f'S{order.index(s) + 1}'
+        if s is None:
+            return '?'
+        if s not in others:
+            others[s] = f'X{len(others) + 1}'
+        return others[s]
+
+    rows, lo, hi = [], 0, 0
+    for k, l in enumerate(sorted(lines, key=lambda l: l['t0'])):
+        if k == w['i']:
+            lo = len(rows)
+            rows.append('[scene starts]')
+        rows.append(f"{label(l['spk'])}: {l['text']}")
+        if k == w['j']:
+            rows.append('[scene ends]')
+            hi = len(rows)
+    size = sum(len(r) + 1 for r in rows[lo:hi])
+    while lo > 0 or hi < len(rows):  # grow around the scene, one line each side in turn
+        grew = False
+        for side in ('before', 'after'):
+            if side == 'before' and lo > 0 and size + len(rows[lo - 1]) + 1 <= max_chars:
+                lo -= 1
+                size += len(rows[lo]) + 1
+                grew = True
+            if side == 'after' and hi < len(rows) and size + len(rows[hi]) + 1 <= max_chars:
+                size += len(rows[hi]) + 1
+                hi += 1
+                grew = True
+        if not grew:
+            break
+    return '\n'.join(rows[lo:hi])
+
+
 def scene_lines(lines, w):
     """The window's lines, with times from the scene start and speakers numbered 0, 1, … by first appearance."""
     seg = sorted(lines, key=lambda l: l['t0'])[w['i']:w['j'] + 1]

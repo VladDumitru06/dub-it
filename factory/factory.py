@@ -240,6 +240,8 @@ def process(vid, chain, work, rep):
                       'description': (info.get('description') or '')[:4000]},
             'lines': sl, 'checks': checks,
             'pitch': [round(pitches[s], 1) if pitches.get(s) else None for s in cut.scene_order(lines, w)],
+            'voices': [str(s) for s in cut.scene_order(lines, w)],  # clip-wide labels: scenes of one clip share names
+            'context': cut.clip_context(lines, w),
         }
         res = upload.scene(data, bg, voice)
         made += 1

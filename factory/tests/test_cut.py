@@ -191,5 +191,30 @@ class Pick(unittest.TestCase):
         self.assertTrue(all(0 <= l['t0'] < l['t1'] <= w['b'] - w['a'] + 1e-6 for l in sl))
 
 
+class ClipContext(unittest.TestCase):
+    LINES = [
+        {'spk': 'A', 't0': 0, 't1': 1, 'text': 'Play it, Sam.'},
+        {'spk': 'B', 't0': 2, 't1': 3, 'text': 'Rick, what about us?'},
+        {'spk': 'C', 't0': 4, 't1': 5, 'text': "Here's looking at you."},
+        {'spk': 'B', 't0': 6, 't1': 7, 'text': 'Goodbye.'},
+        {'spk': 'D', 't0': 8, 't1': 9, 'text': 'Boarding!'},
+    ]
+
+    def test_labels_and_marks(self):
+        w = {'i': 1, 'j': 2}
+        self.assertEqual(cut.clip_context(self.LINES, w),
+                         'X1: Play it, Sam.\n[scene starts]\nS1: Rick, what about us?\nS2: Here\'s looking at you.\n[scene ends]\nS1: Goodbye.\nX2: Boarding!')
+
+    def test_too_long_keeps_the_nearest(self):
+        w = {'i': 1, 'j': 2}
+        out = cut.clip_context(self.LINES, w, max_chars=110)
+        self.assertIn('[scene starts]', out)
+        self.assertIn('[scene ends]', out)
+        self.assertLessEqual(len(out), 110)
+        self.assertIn('Play it, Sam.', out, 'the line before fits')
+        self.assertNotIn('Goodbye.', out, 'the line after does not')
+        self.assertNotIn('Boarding!', out)
+
+
 if __name__ == '__main__':
     unittest.main()

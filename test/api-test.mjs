@@ -257,6 +257,21 @@ let sceneId;
   assert.equal(env.DB._scenes.size, 2);
 }
 
+// ---- a scene turned off doesn't count: pasting the link again makes it anew ----
+{
+  const e = newEnv();
+  const first = await postScene(e, sceneJson());
+  e.DB._scenes.get(first.body.id).status = 'off';
+  let r = await call(e, 'POST', '/api/factory/known', { headers: auth, body: { ids: [VID] } });
+  assert.deepEqual(r.body.used, [], 'a video whose only scene is off is not "used"');
+  const again = await postScene(e, sceneJson());
+  assert.equal(again.status, 200);
+  assert.ok(!again.body.dup, 'not a duplicate of the turned-off scene');
+  assert.notEqual(again.body.id, first.body.id);
+  r = await call(e, 'POST', '/api/factory/known', { headers: auth, body: { ids: [VID] } });
+  assert.deepEqual(r.body.used, [VID]);
+}
+
 // ---- what the factory sends is checked ----
 {
   const e = newEnv();

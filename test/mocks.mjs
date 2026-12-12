@@ -18,8 +18,8 @@ export function mockD1({ broken = false } = {}) {
       const r = scenes.get(a[0]);
       return { results: r ? [{ id: r.id, source: r.source, video_id: r.video_id, start: r.start, end: r.end, n: r.n, lang: r.lang, title: r.title, data: r.data, status: r.status }] : [] };
     }
-    if (sql === 'SELECT id, start, "end" FROM scenes WHERE video_id = ?') {
-      return { results: [...scenes.values()].filter((r) => r.video_id === a[0]).map((r) => ({ id: r.id, start: r.start, end: r.end })) };
+    if (sql === `SELECT id, start, "end" FROM scenes WHERE video_id = ? AND status != 'off'`) {
+      return { results: [...scenes.values()].filter((r) => r.video_id === a[0] && r.status !== 'off').map((r) => ({ id: r.id, start: r.start, end: r.end })) };
     }
     if (sql === 'INSERT INTO scenes (id, source, video_id, start, "end", n, lang, title, data, status, plays, reports, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)') {
       if (scenes.has(a[0])) throw new Error('UNIQUE constraint failed: scenes.id');
@@ -27,9 +27,9 @@ export function mockD1({ broken = false } = {}) {
       scenes.set(id, { id, source, video_id, start, end, n, lang, title, data, status, plays: 0, reports: 0, created });
       return { meta: { changes: 1 } };
     }
-    if (sql === 'SELECT DISTINCT video_id FROM scenes WHERE video_id IN (SELECT value FROM json_each(?))') {
+    if (sql === `SELECT DISTINCT video_id FROM scenes WHERE status != 'off' AND video_id IN (SELECT value FROM json_each(?))`) {
       const ids = JSON.parse(a[0]);
-      return { results: [...new Set([...scenes.values()].map((r) => r.video_id))].filter((v) => ids.includes(v)).map((video_id) => ({ video_id })) };
+      return { results: [...new Set([...scenes.values()].filter((r) => r.status !== 'off').map((r) => r.video_id))].filter((v) => ids.includes(v)).map((video_id) => ({ video_id })) };
     }
     if (sql === 'SELECT n, status, COUNT(*) AS c FROM scenes GROUP BY n, status') {
       const g = new Map();

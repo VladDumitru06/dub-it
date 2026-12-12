@@ -18,8 +18,8 @@ export function mockD1({ broken = false } = {}) {
       const r = scenes.get(a[0]);
       return { results: r ? [{ id: r.id, source: r.source, video_id: r.video_id, start: r.start, end: r.end, n: r.n, lang: r.lang, title: r.title, data: r.data, status: r.status }] : [] };
     }
-    if (sql === `SELECT id, start, "end" FROM scenes WHERE video_id = ? AND status != 'off'`) {
-      return { results: [...scenes.values()].filter((r) => r.video_id === a[0] && r.status !== 'off').map((r) => ({ id: r.id, start: r.start, end: r.end })) };
+    if (sql === `SELECT id, start, "end", data FROM scenes WHERE video_id = ? AND status != 'off'`) {
+      return { results: [...scenes.values()].filter((r) => r.video_id === a[0] && r.status !== 'off').map((r) => ({ id: r.id, start: r.start, end: r.end, data: r.data })) };
     }
     if (sql === 'INSERT INTO scenes (id, source, video_id, start, "end", n, lang, title, data, status, plays, reports, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)') {
       if (scenes.has(a[0])) throw new Error('UNIQUE constraint failed: scenes.id');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mockD1, mockR2, mockAI, mockFetch } from './mocks.mjs';
 import { handle, VERSION } from '../lib/api.js';
 import { parseRange, roleFlags, pickScene } from '../lib/scenes.js';
-import { parseNames, parseNumbered, shortName, checkScene, voiceHints } from '../lib/factory-api.js';
+import { parseNames, parseNumbered, shortName, checkScene, voiceHints, earlierHints } from '../lib/factory-api.js';
 
 const net = mockFetch();
 globalThis.fetch = net.fetch; // the other AI services are fake too: no network
@@ -325,6 +325,39 @@ let sceneId;
   assert.doesNotMatch(voiceHints([200, null]), /lowest/);
 }
 
+// ---- the whole clip and the names other scenes of it gave: one clip names its voices the same way ----
+{
+  const e = newEnv();
+  const ctx = 'S1: Here is looking at you, kid.\nX1: Play it, Sam.\n[scene starts]\nS2: Rick, what about us?\n[scene ends]';
+  const r1 = await postScene(e, sceneJson({ voices: ['SPEAKER_02', 'SPEAKER_00', 'SPEAKER_05'], context: ctx }));
+  assert.equal(r1.status, 200, JSON.stringify(r1.body));
+  const p1 = e.AI.prompts.find((p) => /re-dub movie scenes/.test(p.system));
+  assert.match(p1.user, /The whole clip, for context \(this scene's speakers are S1, S2, …; other voices X1, X2, …\):\nS1: Here is looking/);
+  assert.match(p1.user, /This scene's transcript:\nS1: Here's looking at you/);
+  assert.doesNotMatch(p1.user, /Names other scenes/, 'the first scene of a clip has none');
+  assert.match(p1.system, /keep that name unless/);
+  const d1 = JSON.parse(e.DB._scenes.get(r1.body.id).data);
+  assert.deepEqual(d1.chars.map((c) => c.v), ['SPEAKER_02', 'SPEAKER_00', 'SPEAKER_05']);
+  assert.equal(d1.ctx, ctx, 'kept privately');
+  const pub = await call(e, 'GET', '/api/scenes/' + r1.body.id);
+  assert.equal(pub.body.ctx, undefined, 'never public');
+  assert.equal(pub.body.desc, undefined);
+
+  // a later scene of the same clip: speaker 1 is SPEAKER_00 (named Ilsa above), speaker 2 a new voice
+  const before = e.AI.prompts.length;
+  const r2 = await postScene(e, sceneJson({ start: 120, end: 150, voices: ['SPEAKER_00', 'SPEAKER_09', 'SPEAKER_02'] }));
+  assert.equal(r2.status, 200, JSON.stringify(r2.body));
+  assert.ok(!r2.body.dup);
+  const p2 = e.AI.prompts.slice(before).find((p) => /re-dub movie scenes/.test(p.system));
+  assert.match(p2.user, /Names other scenes of this clip gave to the same voices:\nS1: Ilsa\nS3: Rick\n/);
+
+  assert.equal(checkScene(sceneJson({ voices: ['A', 'B'] })).voices, null, 'one per speaker or none');
+  assert.equal(checkScene(sceneJson({ voices: ['A', 'B', 'bad label!'] })).voices, null);
+  assert.equal(checkScene(sceneJson({ context: 'x'.repeat(9000) })).context.length, 6000);
+  assert.equal(earlierHints(null), '');
+  assert.equal(earlierHints([null, null]), '');
+}
+
 // ---- a random scene for N players: at least N roles, the closest first ----
 {
   const rows = [{ id: 'a', n: 2 }, { id: 'b', n: 2 }, { id: 'c', n: 3 }, { id: 'd', n: 5 }];
@@ -407,7 +440,7 @@ let sceneId;
   assert.deepEqual(d2.chars.map((c) => c.name), ['Rick', 'Ilsa', 'Sam']);
   assert.ok(d2.chars.every((c) => !('fallback' in c)));
   assert.ok(d2.lines.every((l) => l.ro && l.ro.startsWith('RO ')), 'translated');
-  assert.equal(d2.desc, undefined, 'the description is dropped once done');
+  assert.match(d2.desc, /Rick \(Humphrey Bogart\)/, 'the description stays (privately) for a later re-naming');
   assert.equal(d2.ai.names, 'cloudflare');
   assert.match(e.AI.prompts[before].user, /Video description:\nCLIP DESCRIPTION:/, 'the kept description is used');
   assert.match(e.AI.prompts[before + 1].user, /\[Rick\]/, 'translated knowing who speaks');

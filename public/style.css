@@ -34,6 +34,9 @@ h2 { font-size: 18px; margin: 0 0 6px; font-weight: 600; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,.06); border: 1px solid var(--line); font-size: 15px; }
 .chip .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c, #fff); }
 .chip.extra { opacity: .7; }
+.chip.pick { cursor: pointer; color: inherit; font: inherit; font-size: 15px; }
+.chip.pick[aria-pressed="true"] { border-color: var(--c, #fff); background: rgba(255,255,255,.14); }
+.btn.small { min-height: 40px; padding: 6px 12px; font-size: 15px; border-radius: 12px; flex: 0 1 auto; }
 select, input[type=text] { background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
 input[type=range] { width: 100%; accent-color: var(--pink); }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }

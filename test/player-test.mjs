@@ -1,6 +1,6 @@
 // The sync engine's pure helpers (public/scene-player.js). Run by test/api-test.mjs.
 import assert from 'node:assert/strict';
-import { median, DriftMeter, activeLines, voiceGates, RESYNC_MS, RESYNC_GAP_MS } from '../public/scene-player.js';
+import { median, DriftMeter, activeLines, voiceGates, castRoles, RESYNC_MS, RESYNC_GAP_MS } from '../public/scene-player.js';
 
 assert.equal(median([]), 0);
 assert.equal(median([5]), 5);
@@ -47,6 +47,28 @@ assert.equal(median([1, 2, 3, 10]), 2.5);
   assert.deepEqual(voiceGates(lines, new Set([0, 1])).map((g) => g.map((x) => +x.toFixed(2))), [[2.98, 4.25], [9.88, 11.25]]);
   assert.deepEqual(voiceGates(lines, new Set([0])).map((g) => g.map((x) => +x.toFixed(2))), [[1.98, 4.25], [9.88, 11.25]], 'close gates merge');
   assert.deepEqual(voiceGates([{ c: 1, t0: 0.05, t1: 1 }], new Set([0]))[0][0], 0, 'never before 0');
+}
+
+
+// Casting: 5 characters (4 roles + an extra). 2 players dub 2 roles; the other 3 characters keep their voices.
+{
+  const chars = [{ role: true }, { role: true }, { role: false }, { role: true }, { role: true }];
+  let seq = 0;
+  const rand = () => [0.9, 0.1, 0.5, 0.3][seq++ % 4];
+  for (const players of [1, 2, 3, 4]) {
+    const v = castRoles(chars, players, rand);
+    assert.equal(v.size, players);
+    assert.ok(![...v].includes(2), 'an extra is never handed to a player');
+    const originals = chars.map((_, i) => i).filter((i) => !v.has(i));
+    assert.equal(originals.length, chars.length - players, players + ' players: the rest keep their original voice');
+  }
+  assert.equal(castRoles(chars, 5), null, 'more players than roles: no');
+  assert.deepEqual([...castRoles(chars, 0)], []);
+  const seen = new Set();
+  for (let k = 0; k < 200; k++) seen.add([...castRoles(chars, 2)].sort().join());
+  assert.equal(seen.size, 6, 'every pair of the 4 roles comes up');
+  const lines = [{ c: 0, t0: 1, t1: 2 }, { c: 1, t0: 3, t1: 4 }, { c: 2, t0: 6, t1: 7 }, { c: 3, t0: 9, t1: 10 }];
+  assert.deepEqual(voiceGates(lines, new Set([0, 3])).map(([a]) => a), [2.88, 5.88], 'the original voice opens for characters 1 and 2 only');
 }
 
 console.log('All player tests passed.');

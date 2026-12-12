@@ -63,6 +63,18 @@ export function voiceGates(lines, voiced, before = 0.12, after = 0.25) {
   return out;
 }
 
+// Casting: `players` different roles picked at random (the characters players dub). Every other character, the
+// roles left over and the extras, keeps its original voice. Null when the scene has fewer roles than players.
+export function castRoles(chars, players, rand = Math.random) {
+  const roles = chars.map((c, i) => (c.role ? i : -1)).filter((i) => i >= 0);
+  if (players < 0 || players > roles.length) return null;
+  for (let i = roles.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [roles[i], roles[j]] = [roles[j], roles[i]];
+  }
+  return new Set(roles.slice(0, players));
+}
+
 // ---- audio: one shared AudioContext, unlocked by the first tap ----
 
 let ctx = null;

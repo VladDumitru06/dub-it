@@ -1,6 +1,6 @@
 // dev.html?scene=<id>: plays one scene in original mode and in dub mode, with the live gap between sound and
 // picture, to check the factory's scenes and the sync engine on real phones.
-import { ScenePlayer } from './scene-player.js';
+import { ScenePlayer, castRoles } from './scene-player.js';
 import { STATE_NAME } from './yt.js';
 
 const RECENT = 'dubit:recent';
@@ -70,21 +70,40 @@ function render(scene) {
   const yt = `https://www.youtube.com/watch?v=${scene.videoId}&t=${Math.floor(scene.start)}s`;
   let sp = null;
   let mode = 'dub';
-  let who = 'all'; // which characters are dubbed: 'all', 'none' or a character's number
+  let played = new Set(roles); // the characters players dub; everyone else keeps their original voice
   let lang = 'orig';
   let nudge = Number(lsGet(NUDGE, 0)) || 0;
 
-  const voiced = () => (who === 'all' ? new Set(scene.chars.map((_, i) => i)) : who === 'none' ? new Set() : new Set([Number(who)]));
-  const highlight = () => (who === 'all' || who === 'none' ? -1 : Number(who));
+  const voiced = () => new Set(played);
+  const highlight = () => (played.size === 1 ? [...played][0] : -1);
 
   // ---- controls ----
   const btnOrig = h('button', { class: 'btn', disabled: true, onclick: () => play('original') }, '▶ Original');
   const btnDub = h('button', { class: 'btn primary', disabled: true, onclick: () => play('dub') }, '▶ Dublat');
   const btnStop = h('button', { class: 'btn', disabled: true, onclick: () => sp && sp.stop() }, '■ Stop');
-  const whoSel = h('select', { onchange: () => { who = whoSel.value; apply(); if (sp && sp.playing && mode === 'dub') sp.resync(); } },
-    h('option', { value: 'all' }, 'Toate personajele (se aude doar fundalul)'),
-    roles.map((i) => h('option', { value: String(i) }, `Doar ${scene.chars[i].name} (ceilalți cu vocea originală)`)),
-    h('option', { value: 'none' }, 'Niciunul (toate vocile originale)'));
+  // Who plays: "N jucători" picks N random roles, like the game; each character can also be switched by hand.
+  const castInfo = h('p', { class: 'muted small' });
+  const charBtns = scene.chars.map((c, i) => h('button', {
+    type: 'button', class: 'chip pick' + (c.role ? '' : ' extra'), style: `--c:${c.color}`,
+    onclick: () => { if (played.has(i)) played.delete(i); else played.add(i); cast(); },
+  }, h('span', { class: 'dot' }), c.name, h('span', { class: 'muted small' })));
+  const castBtns = h('div', { class: 'row' },
+    roles.map((_, k) => h('button', { type: 'button', class: 'btn small', onclick: () => { played = castRoles(scene.chars, k + 1); cast(); } },
+      `${k + 1} ${k ? 'jucători' : 'jucător'}`)),
+    h('button', { type: 'button', class: 'btn small', onclick: () => { played = new Set(scene.chars.map((_, i) => i)); cast(); } }, 'Doar fundalul'),
+    h('button', { type: 'button', class: 'btn small', onclick: () => { played = new Set(); cast(); } }, 'Toate vocile originale'));
+  function cast() {
+    scene.chars.forEach((c, i) => {
+      const on = played.has(i);
+      charBtns[i].setAttribute('aria-pressed', String(on));
+      charBtns[i].lastChild.textContent = on ? '· joacă (tace)' : '· vocea originală';
+    });
+    const kept = scene.chars.length - played.size;
+    castInfo.textContent = `${played.size} ${played.size === 1 ? 'personaj jucat' : 'personaje jucate'} · ` +
+      `${kept} cu vocea originală` + ([...played].some((i) => !scene.chars[i].role) ? ' · un figurant nu poate fi dat unui jucător în joc' : '');
+    apply();
+    if (sp && sp.playing && mode === 'dub') sp.resync();
+  }
   const langBtns = ['orig', 'ro'].map((l) => h('button', { type: 'button', 'aria-pressed': String(l === lang), onclick: () => {
     lang = l;
     langBtns.forEach((b, k) => b.setAttribute('aria-pressed', String(['orig', 'ro'][k] === l)));
@@ -155,7 +174,8 @@ function render(scene) {
     errEl,
     h('div', { class: 'row' }, btnOrig, btnDub, btnStop),
     h('div', { class: 'card stack' },
-      h('label', { class: 'stack' }, h('span', null, 'Cine e dublat (replicile lor tac)'), whoSel),
+      h('div', { class: 'stack' }, h('span', null, 'Cine joacă (replicile lor tac, ceilalți au vocea originală)'), castBtns,
+        h('div', { class: 'row' }, charBtns), castInfo),
       h('div', { class: 'row' }, h('span', null, 'Subtitrare'), h('div', { class: 'seg' }, langBtns)),
       h('label', { class: 'stack' },
         h('span', null, 'Corecție sunet: ', nudgeVal),
@@ -185,6 +205,7 @@ function render(scene) {
     sp.play(from);
   }
 
+  cast();
   log('se încarcă video-ul și sunetul…');
   ScenePlayer.create(playerEl, scene, {
     sound: 'dub', voiced: voiced(), nudgeMs: nudge, subtitles: { lang, highlightChar: highlight() },

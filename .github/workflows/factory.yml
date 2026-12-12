@@ -124,7 +124,7 @@ jobs:
 
       # The audio the plan job downloaded (a video missing here is downloaded by the runner itself).
       - name: Audio from the plan job
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           name: audio

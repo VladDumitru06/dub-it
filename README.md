@@ -19,8 +19,8 @@ Live: https://dub-it.pages.dev · Health check: https://dub-it.pages.dev/api/hea
   - D1 database `dub-it-db` (binding `DB`): rooms and the scene catalog.
   - R2 bucket `dub-it-media` (binding `MEDIA`): the scenes' tracks (`scenes/<id>/bg.m4a` and `voice.m4a`), plus players' recordings under `rec/`, which a lifecycle rule deletes after 1 day.
 - **Scene factory:** `factory/` (Python), run by GitHub Actions on GitHub's servers, never on a home PC. It works through these steps:
-  1. downloads the audio (yt-dlp with cookies);
-  2. removes the voices (Demucs, plus BS-RoFormer when voices leak through);
+  1. downloads the audio (yt-dlp with cookies), all of it in the first job, one video at a time from one address, then hands the files to the runners;
+  2. removes the voices (Demucs; a stretch where voices still leak through is dropped);
   3. works out who says what (WhisperX and pyannote);
   4. cuts 20–75 s scenes and checks them;
   5. uploads them.
@@ -39,7 +39,14 @@ Repository secrets the factory needs:
 |---|---|
 | `FACTORY_KEY` | Shared with the Pages project (same name). The factory sends it as `Authorization: Bearer …` |
 | `HF_TOKEN` | A Hugging Face **read** token from an account that accepted the terms of `pyannote/speaker-diarization-community-1` |
-| `YT_COOKIES` | cookies.txt from a spare Google account. YouTube blocks GitHub's servers without it. Copy it again if downloads start failing with "Sign in to confirm you're not a bot" |
+| `YT_COOKIES` | cookies.txt from a spare Google account. YouTube blocks GitHub's servers without it. It expires: when a run fails at once with "No video could be downloaded" and the summary says **YT_COOKIES has expired**, export new ones (below) |
+
+**New YouTube cookies** (only a person can do this; it needs the spare account's sign-in):
+1. Open a **private window** in Chrome and sign in to YouTube with the spare Google account.
+2. Export the cookies with a cookies.txt extension allowed in private windows (Netscape format), for youtube.com.
+3. **Close the private window** right away (using the session in a browser makes YouTube rotate the cookies).
+4. GitHub → Settings → Secrets and variables → Actions → `YT_COOKIES` → Update, paste the whole file.
+5. Run **Make scenes** with the links empty.
 
 Other workflows: **Factory tests** (the Python unit tests, on every push that changes `factory/`, on any branch) and **YouTube download test** (tries each download method from GitHub's servers).
 

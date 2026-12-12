@@ -311,7 +311,8 @@ let sceneId;
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const names = e.AI.prompts.find((p) => /re-dub movie scenes/.test(p.system));
   assert.match(names.system, /Voice pitch/);
-  assert.match(names.user, /Voices:\nS1: low voice \(about 118 Hz, probably a man\)\nS2: high voice \(about 215 Hz, probably a woman or a child\)\nS3: medium voice \(about 170 Hz\)\n/);
+  assert.match(names.user, /Voices:\nS1: low voice \(about 118 Hz, probably a man\)\nS2: high voice \(about 215 Hz, probably a woman or a child\)\nS3: medium voice \(about 170 Hz\)\nFrom lowest to highest: S1, S3, S2\.\n/);
+  assert.match(names.system, /belongs to someone else/);
   const data = JSON.parse(e.DB._scenes.get(r.body.id).data);
   assert.deepEqual(data.chars.map((c) => c.f0), [118, 215, 170]);
   assert.deepEqual(checkScene(sceneJson({ pitch: [118, 'x', 9999] })).pitch, [118, null, null], 'odd values are dropped');
@@ -319,6 +320,9 @@ let sceneId;
   assert.equal(checkScene(sceneJson()).pitch, null);
   assert.equal(voiceHints(null), '');
   assert.equal(voiceHints([null, null]), '');
+  assert.match(voiceHints([282, 229]), /From lowest to highest: S2, S1\.\n$/, 'both "high": the order still tells them apart');
+  assert.doesNotMatch(voiceHints([200, 210]), /lowest/, 'too close to order');
+  assert.doesNotMatch(voiceHints([200, null]), /lowest/);
 }
 
 // ---- a random scene for N players: at least N roles, the closest first ----

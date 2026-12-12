@@ -1,7 +1,7 @@
 import unittest
 
 from lines import (apply_voices, assign_speakers, cos, fill_times, overlap_seconds, sentence_parts, union_seconds,
-                   words_to_lines)
+                   label_agreement, words_to_lines)
 
 
 def W(w, t0, t1, p=0.9, spk=None):
@@ -121,6 +121,23 @@ class Overlap(unittest.TestCase):
         self.assertEqual(overlap_seconds([(0, 4, 'A'), (1, 3, 'B'), (2, 5, 'C')], 0, 10), 3.0)
         self.assertEqual(overlap_seconds([(0, 2, 'A'), (1, 3, 'B')], 1.5, 10), 0.5)
         self.assertEqual(overlap_seconds([(0, 1, 'A'), (1, 2, 'B')], 0, 10), 0.0)
+
+
+
+class LabelAgreementTest(unittest.TestCase):
+    def test_same_split_with_other_names(self):
+        self.assertEqual(label_agreement(['A', 'A', 'B', 'B'], ['x', 'x', 'y', 'y']), 1.0)
+
+    def test_one_word_differs(self):
+        self.assertEqual(label_agreement(['A', 'A', 'B', 'B'], ['x', 'x', 'x', 'y']), 0.75)
+
+    def test_one_to_one(self):
+        # everything in one label on the other side: only the bigger group can match it
+        self.assertEqual(label_agreement(['A', 'A', 'A', 'B'], ['x', 'x', 'x', 'x']), 0.75)
+
+    def test_unlabelled_words_are_left_out(self):
+        self.assertEqual(label_agreement(['A', None, 'B'], ['x', 'y', 'z']), 1.0)
+        self.assertIsNone(label_agreement([None], ['x']))
 
 
 if __name__ == '__main__':

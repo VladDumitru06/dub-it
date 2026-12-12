@@ -46,6 +46,24 @@ def assign_speakers(words, turns):
     return words
 
 
+def label_agreement(a, b):
+    """Share of items labelled alike by two speaker labellings, after matching labels one to one (most shared
+    items first). Used to check a faster diarization setting against the default one."""
+    pairs = [(x, y) for x, y in zip(a, b) if x is not None and y is not None]
+    if not pairs:
+        return None
+    counts = {}
+    for p in pairs:
+        counts[p] = counts.get(p, 0) + 1
+    used_a, used_b, same = set(), set(), 0
+    for (x, y), c in sorted(counts.items(), key=lambda kv: -kv[1]):
+        if x not in used_a and y not in used_b:
+            used_a.add(x)
+            used_b.add(y)
+            same += c
+    return same / len(pairs)
+
+
 def _split(ws, max_len):
     if len(ws) < 2 or ws[-1]['t1'] - ws[0]['t0'] <= max_len:
         return [ws]

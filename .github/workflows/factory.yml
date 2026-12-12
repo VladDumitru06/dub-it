@@ -92,6 +92,7 @@ jobs:
       IDS: ${{ matrix.ids }}
       BUDGET: ${{ matrix.budget }}
       SKIP_REJECTED: ${{ matrix.auto && '--skip-rejected' || '' }}
+      DIAR_COMPARE: ${{ matrix.auto && matrix.part == 1 && '3' || '' }}  # automatic runs: runner 1 also runs pyannote's slower default on 3 videos, to check the faster step
       BGUTIL_HOME: /home/runner/bgutil-ytdlp-pot-provider/server
       SEPARATOR_MODELS: /home/runner/.cache/audio-separator
       HF_HUB_DISABLE_PROGRESS_BARS: "1"

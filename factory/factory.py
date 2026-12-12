@@ -20,13 +20,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import cut  # noqa: E402
 import fetch  # noqa: E402
-from lines import apply_voices, assign_speakers, words_to_lines  # noqa: E402
+from lines import apply_voices, assign_speakers, label_agreement, words_to_lines  # noqa: E402
 
 SITE = os.environ.get('SITE_URL', 'https://dub-it.pages.dev').rstrip('/')
 MAX_MANUAL_SECONDS = 600  # a pasted URL may be up to 10 minutes long
 LEAK_MAX = 2              # more words than this heard in a background track = voices leaked
 MIN_WORDS = 40            # fewer words in the whole clip, or fewer than MIN_TALK words a second: not a conversation
 MIN_TALK = 0.5            # (checked before the slow speaker step, so action clips and songs cost less)
+COMPARE_LEFT = int(os.environ.get('DIAR_COMPARE') or 0)  # videos on which to also run pyannote's default 1 s step
 ROFORMER_TRIES = 1        # BS-RoFormer takes about 6 min per window on 2 cores: at most this many per video
 
 
@@ -126,6 +127,19 @@ def process(vid, chain, work, rep):
     normal, exclusive = transcribe.speakers(audio16)
     lap('speakers (pyannote)')
     assign_speakers(words, exclusive)
+    global COMPARE_LEFT
+    if COMPARE_LEFT > 0:
+        COMPARE_LEFT -= 1
+        fast = t['speakers (pyannote)']
+        _, ex1 = transcribe.speakers(audio16, step=1.0)
+        lap('speakers again (pyannote, 1 s step)')
+        w1 = assign_speakers([dict(w) for w in words], ex1)
+        agree = label_agreement([w['spk'] for w in words], [w['spk'] for w in w1])
+        k_fast, k_slow = len({s for *_, s in exclusive}), len({s for *_, s in ex1})
+        note = (f'diarization check: {transcribe.DIAR_STEP:g} s step {fast:.0f} s, 1 s step {t["speakers again (pyannote, 1 s step)"]:.0f} s; '
+                f'{(agree or 0):.0%} of words agree; {k_fast} vs {k_slow} speakers')
+        out.append('- ' + note)
+        log('  ' + note)
     lines = words_to_lines(words)
     spk = sorted({l['spk'] for l in lines if l['spk'] is not None})
     out.append(f'- language **{lang}** · {len(words)} words · {len(lines)} lines · {len(spk)} speakers')

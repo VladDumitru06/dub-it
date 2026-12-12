@@ -10,6 +10,9 @@ from lines import fill_times
 WHISPER = os.environ.get('WHISPER_MODEL', 'large-v3-turbo')
 DIARIZER = 'pyannote/speaker-diarization-community-1'
 THREADS = os.cpu_count() or 2
+# Seconds between pyannote's 10 s windows. Its default is 1 s; the embedding step runs once per window and speaker,
+# so 2 s halves the slowest part of a run (4-7 min a clip on 2 cores). DIAR_STEP overrides it.
+DIAR_STEP = float(os.environ.get('DIAR_STEP') or 2.0)
 SR = 16000
 
 
@@ -62,7 +65,7 @@ def words(audio):
     return lang, fill_times(out)
 
 
-def speakers(audio):
+def speakers(audio, step=None):
     """Speaker turns: (normal, exclusive). Normal turns can overlap (used to measure crosstalk); exclusive turns
     have one speaker at a time (used to label words). Each turn: (t0, t1, label)."""
     import torch
@@ -70,6 +73,9 @@ def speakers(audio):
 
     torch.set_num_threads(THREADS)
     pipe = Pipeline.from_pretrained(DIARIZER, token=os.environ.get('HF_TOKEN'))
+    seg = getattr(pipe, '_segmentation', None)
+    if seg is not None and hasattr(seg, 'step'):
+        seg.step = min(step or DIAR_STEP, seg.duration / 2)  # in seconds (pyannote: segmentation_step x duration)
     out = pipe({'waveform': torch.from_numpy(np.ascontiguousarray(audio))[None], 'sample_rate': SR}, min_speakers=2, max_speakers=10)
 
     def turns(annotation):

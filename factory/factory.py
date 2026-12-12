@@ -25,6 +25,7 @@ from lines import apply_voices, assign_speakers, words_to_lines  # noqa: E402
 SITE = os.environ.get('SITE_URL', 'https://dub-it.pages.dev').rstrip('/')
 MAX_MANUAL_SECONDS = 600  # a pasted URL may be up to 10 minutes long
 LEAK_MAX = 2              # more words than this heard in a background track = voices leaked
+ROFORMER_TRIES = 1        # BS-RoFormer takes about 6 min per window on 2 cores: at most this many per video
 
 
 def log(*a):
@@ -131,6 +132,16 @@ def process(vid, chain, work, rep):
         out.append(f'- ⚠ voice check skipped: {code(f"{type(e).__name__}: {str(e)[:200]}")}')
     lap('voiceprints')
 
+    # Each speaker's voice pitch: a hint for the AI naming them (high voice: usually a woman or a child).
+    try:
+        import pitch
+        pitches = pitch.speaker_pitches(audio16, lines)
+        log('  pitch: ' + ', '.join(f'{s} {f:.0f} Hz' if f else f'{s} ?' for s, f in sorted(pitches.items(), key=lambda x: str(x[0]))))
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
+        pitches = {}
+        out.append(f'- ⚠ pitch skipped: {code(f"{type(e).__name__}: {str(e)[:200]}")}')
+
     good, why = cut.find(lines, normal, duration, voices)
     if why:
         out.append('- windows turned down: ' + ', '.join(f'{cut.REASONS.get(k, k)} ×{n}' for k, n in sorted(why.items(), key=lambda x: -x[1])))
@@ -138,11 +149,17 @@ def process(vid, chain, work, rep):
         raise Reject('no scene: ' + (max(why, key=why.get) if why else 'no windows of 20-75 s with pauses at both ends'))
     out.append(f'- {len(good)} possible scene(s)')
 
+    tries = {'roformer': 0}
+
     def leak_ok(w):
         n, heard = transcribe.leak_words(background, w['a'], w['b'], lang)
         w.update(leak=n, heard=heard, sep='htdemucs', bg=(background, w['a'], w['b']))
         if n <= LEAK_MAX:
             return True
+        if tries['roformer'] >= ROFORMER_TRIES:
+            w['why'] = f'voices leak ({n} words: "{heard[:60]}"); BS-RoFormer already tried on this video'
+            return False
+        tries['roformer'] += 1
         log(f"  {w['a']:.1f}-{w['b']:.1f}: {n} words leak ({heard}); trying BS-RoFormer")
         a2, b2 = max(0.0, w['a'] - 2), min(duration, w['b'] + 2)
         tag = f"{int(w['a'] * 10)}"
@@ -184,6 +201,7 @@ def process(vid, chain, work, rep):
             'video': {'title': title, 'channel': channel, 'duration': info.get('duration'),
                       'description': (info.get('description') or '')[:4000]},
             'lines': sl, 'checks': checks,
+            'pitch': [round(pitches[s], 1) if pitches.get(s) else None for s in cut.scene_order(lines, w)],
         }
         res = upload.scene(data, bg, voice)
         made += 1

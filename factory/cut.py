@@ -24,7 +24,8 @@ MIN_CONF = 0.6      # average word confidence
 MAX_SCENES = 5      # per video
 SPLIT_GAP = 0.25    # a new speaker this soon after a line that doesn't end a sentence = wrong speaker labels
 MIXED_SIM = 0.25    # two sentences of one line whose voices are less alike than this = two people in one line
-SAME_SIM = 0.85     # two roles whose voices are more alike than this = one person split in two
+SAME_SIM = 0.55     # two roles whose voices are more alike than this = one person split in two (Shrek 2's Donkey
+                    # came out as two speakers at 0.57)
 
 # Why a window was turned down (the keys evaluate() returns), for the run summary.
 REASONS = {
@@ -167,11 +168,17 @@ def pick(good, accept=lambda w: True, limit=MAX_SCENES, max_tries=8):
     return taken
 
 
+def scene_order(lines, w):
+    """The window's speaker labels in order of first appearance (scene speaker 0, 1, …)."""
+    order = []
+    for l in sorted(lines, key=lambda l: l['t0'])[w['i']:w['j'] + 1]:
+        if l['spk'] not in order:
+            order.append(l['spk'])
+    return order
+
+
 def scene_lines(lines, w):
     """The window's lines, with times from the scene start and speakers numbered 0, 1, … by first appearance."""
     seg = sorted(lines, key=lambda l: l['t0'])[w['i']:w['j'] + 1]
-    order = []
-    for l in seg:
-        if l['spk'] not in order:
-            order.append(l['spk'])
+    order = scene_order(lines, w)
     return [{'s': order.index(l['spk']), 't0': round(l['t0'] - w['a'], 3), 't1': round(l['t1'] - w['a'], 3), 'text': l['text']} for l in seg]

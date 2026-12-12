@@ -115,13 +115,13 @@ class Find(unittest.TestCase):
 
     def test_two_roles_with_the_same_voice(self):
         lines = talk('ABC', 24)
-        voices = {'A': [1.0, 0.0], 'B': [0.0, 1.0], 'C': [0.995, 0.0998]}  # C sounds like A
+        voices = {'A': [1.0, 0.0, 0.0], 'B': [0.0, 1.0, 0.0], 'C': [0.8, 0.0, 0.6]}  # C sounds a lot like A
         good, why = cut.find(lines, turns_of(lines), 80, voices)
         self.assertEqual(good, [])
         self.assertIn('same_voice', why)
-        good, _ = cut.find(lines, turns_of(lines), 80, {'A': [1.0, 0.0], 'B': [0.0, 1.0], 'C': [0.6, 0.8]})
+        good, _ = cut.find(lines, turns_of(lines), 80, {'A': [1.0, 0.0, 0.0], 'B': [0.0, 1.0, 0.0], 'C': [0.5, 0.5, 0.7071]})
         self.assertTrue(good)
-        self.assertTrue(all(w['same'] == 0.8 for w in good))
+        self.assertTrue(all(w['same'] == 0.5 for w in good))
 
     def test_without_voiceprints_the_voice_checks_are_skipped(self):
         lines = talk('AB', 20)

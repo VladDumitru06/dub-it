@@ -10,7 +10,7 @@ Live: https://dub-it.pages.dev · Health check: https://dub-it.pages.dev/api/hea
 
 - **Site:** `public/`, plain HTML/JS with no build step.
   - `scene-player.js`: the sync engine. It plays YouTube muted with our own background track in time with it, and opens the original voices only for characters nobody plays.
-  - `dev.html?scene=<id>`: the scene preview. It has original and dubbed modes, subtitles, and the live gap between sound and picture.
+  - `dev.html?scene=<id>`: the scene preview. It has original and dubbed modes, subtitles, and the live gap between sound and picture. "Cine joacă" picks how many players there are (random roles); the characters nobody plays keep their original voice.
 - **API:** Cloudflare Pages Functions. `functions/api/[[path]].js` hands every `/api/*` request to `lib/api.js`.
   - `lib/scenes.js`: the scene catalog and the media route (`GET /api/media/<id>/bg.m4a`, with Range support).
   - `lib/factory-api.js`: the routes the factory calls. Saving a scene also uses AI to name the characters and translate the lines to Romanian.

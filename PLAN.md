@@ -435,7 +435,8 @@ Each phase ends with tests passing (`node test/api-test.mjs`), a push to `main` 
 ### Phase 1: factory MVP + scene preview
 - `factory.yml` with the `url` input. `fetch.py` (chain steps 1–2), `separate.py` (Demucs), `transcribe.py`, `cut.py` (windows + checks), `upload.py`.
 - Server: `scenes` table, `/api/factory/scene|known|reject|status`, `/api/media/...`, AI naming + translation (copy `lib/ai.js`).
-- `public/dev.html?scene=<id>`: plays a scene in original mode and in dub mode (background only), with subtitles. It shows the drift between video and audio on screen.
+- `public/dev.html?scene=<id>`: plays a scene in original mode and in dub mode, with subtitles. It shows the drift between video and audio on screen.
+  - **Cine joacă**: "N jucători" picks N random roles, as the game will (`castRoles` in scene-player.js), and each character can be switched by hand. The played characters go quiet and every other character keeps their original voice: 5 characters with 2 players gives 3 original voices. "Doar fundalul" silences everyone, which is how to listen for voice leaks.
 - **Done when** 10 scenes made from pasted URLs play in sync on Android Chrome and iOS Safari, and the background tracks have no audible voices.
 
 ### Phase 2: game core

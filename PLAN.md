@@ -371,7 +371,8 @@ Each method is tried in turn. A method that fails rests (stored via `/api/factor
 - **With `YT_COOKIES` it works.** Search (`ytsearch5:`) works without cookies.
 - yt-dlp (2026.12.06) needs Deno for YouTube.
 - Downloading with cookies sometimes fails for a few minutes (the error message is empty). `fetch.py` then retries once straight from the link, logs yt-dlp's last lines, and the video is not rejected ("download blocked"), so it can be pasted again.
-- Method 1 is kept first (it costs about 5 s per video) so the factory notices if YouTube stops blocking. If the cookies stop working ("cookies are no longer valid"), export them again from the spare account.
+- Method 1 is kept first (it costs about 5 s per video) so the factory notices if YouTube stops blocking.
+- **Cookies expire.** The first YT_COOKIES lasted about a day: on 2026-12-12 every download failed and yt-dlp warned that the cookies "are no longer valid … rotated in the browser". Cookies exported from a normal browser window get rotated as soon as that browser keeps using the account. Export them from a **private window** that is then closed, so nothing rotates them. The factory now keeps yt-dlp's warnings (`--no-warnings` used to hide this one), and the run summary starts with "YT_COOKIES has expired" when it happens.
 
 ### One run (`python factory/factory.py run --budget 45m`)
 

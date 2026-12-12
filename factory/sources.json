@@ -1,7 +1,12 @@
 {
-  "_about": "Where the factory finds clips automatically (factory/find.py). channels: a random stretch of `take` uploads from the newest `depth`. searches: a random handful each run, `search_results` results each; their titles must say scene or clip.",
+  "_about": "Where the factory finds clips automatically (factory/find.py). channels: a random stretch of `take` uploads from the newest `depth`. searches: a random handful each run, `search_results` results each; their titles must say scene or clip. Talk-heavy sources (sitcoms, conversation scenes) give the most scenes; songs and action give few.",
   "channels": [
-    { "name": "Movieclips", "url": "https://www.youtube.com/@MOVIECLIPS/videos", "depth": 6000, "take": 250 }
+    {
+      "name": "Movieclips",
+      "url": "https://www.youtube.com/@MOVIECLIPS/videos",
+      "depth": 6000,
+      "take": 250
+    }
   ],
   "search_results": 30,
   "searches": [
@@ -22,9 +27,6 @@
     "movieclips comedy scene",
     "movieclips classic movie scene",
     "movieclips animated movie scene",
-    "pixar movie clip scene",
-    "dreamworks movie clip scene",
-    "disney movie clip scene dialogue",
     "the office us scene",
     "friends tv show scene",
     "brooklyn nine nine scene",
@@ -50,6 +52,26 @@
     "only fools and horses scene",
     "the it crowd scene",
     "malcolm in the middle scene",
-    "that 70s show scene"
+    "that 70s show scene",
+    "movieclips awkward conversation scene",
+    "movieclips family dinner scene",
+    "movieclips therapist scene",
+    "movieclips classroom scene",
+    "movieclips hospital scene",
+    "movieclips proposal scene",
+    "movieclips boss scene",
+    "curb your enthusiasm scene",
+    "veep scene",
+    "silicon valley tv show scene",
+    "new girl scene",
+    "schitt's creek scene",
+    "the good place scene",
+    "it's always sunny in philadelphia scene",
+    "ted lasso scene",
+    "the west wing scene",
+    "suits tv show scene",
+    "house md scene",
+    "the office uk scene",
+    "peep show scene"
   ]
 }

@@ -25,6 +25,8 @@ from lines import apply_voices, assign_speakers, words_to_lines  # noqa: E402
 SITE = os.environ.get('SITE_URL', 'https://dub-it.pages.dev').rstrip('/')
 MAX_MANUAL_SECONDS = 600  # a pasted URL may be up to 10 minutes long
 LEAK_MAX = 2              # more words than this heard in a background track = voices leaked
+MIN_WORDS = 40            # fewer words in the whole clip, or fewer than MIN_TALK words a second: not a conversation
+MIN_TALK = 0.5            # (checked before the slow speaker step, so action clips and songs cost less)
 ROFORMER_TRIES = 1        # BS-RoFormer takes about 6 min per window on 2 cores: at most this many per video
 
 
@@ -55,17 +57,24 @@ class Report:
         self.made = 0
         self.crashed = 0
 
-    def video(self, vid, title, lines):
-        head = f'### [{title or vid}](https://www.youtube.com/watch?v={vid})'
-        self.parts.append(head + '\n\n' + '\n'.join(lines) + '\n')
-
-    def write(self):
-        text = f'## Make scenes: {self.made} new scene(s)\n\n' + ''.join(n + '\n\n' for n in self.notes) + '\n'.join(self.parts)
-        log('\n' + text)
+    def _append(self, text):
         path = os.environ.get('GITHUB_STEP_SUMMARY')
         if path:
             with open(path, 'a', encoding='utf-8') as f:
                 f.write(text + '\n')
+
+    def video(self, vid, title, lines):
+        """One video's section, written at once: a runner that is cancelled or times out keeps what it did."""
+        head = f'### [{title or vid}](https://www.youtube.com/watch?v={vid})'
+        part = head + '\n\n' + '\n'.join(lines) + '\n'
+        self.parts.append(part)
+        log('\n' + part)
+        self._append(part)
+
+    def write(self):
+        text = f'## Make scenes: {self.made} new scene(s) from {len(self.parts)} video(s)\n\n' + ''.join(n + '\n\n' for n in self.notes)
+        log('\n' + text)
+        self._append(text)
 
 
 COOKIES_DEAD_NOTE = ('> [!WARNING]\n> **YT_COOKIES has expired** (YouTube rotated the cookies). Export new ones from the spare '
@@ -111,6 +120,9 @@ def process(vid, chain, work, rep):
     audio16 = transcribe.load16k(dialogue)
     lang, words = transcribe.words(audio16)
     lap('words (WhisperX)')
+    if len(words) < MIN_WORDS or len(words) / max(duration, 1.0) < MIN_TALK:
+        out.append(f'- language **{lang}** · {len(words)} words in {duration:.0f} s')
+        raise Reject(f'too little talk: {len(words)} words in {duration:.0f} s')
     normal, exclusive = transcribe.speakers(audio16)
     lap('speakers (pyannote)')
     assign_speakers(words, exclusive)

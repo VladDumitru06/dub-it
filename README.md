@@ -63,3 +63,5 @@ To turn off a bad scene:
 ```sh
 npx wrangler@3 d1 execute dub-it-db --remote --command "UPDATE scenes SET status = 'off' WHERE id = '<id>'"
 ```
+
+Turned-off scenes don't count as made, so pasting the same link into **Make scenes** again re-makes them with the current factory.

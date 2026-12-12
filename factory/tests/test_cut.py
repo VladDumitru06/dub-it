@@ -103,6 +103,32 @@ class Find(unittest.TestCase):
         self.assertEqual(cut.mid_sentence_changes([L('A', 0, 1, text='and then'), L('A', 1.05, 2, text='he left.')]), 0,
                          'same speaker: not a change')
 
+    def test_two_voices_in_one_line(self):
+        lines = talk('AB', 20)
+        for l in lines:
+            l['mix'] = 0.7
+        lines[8]['mix'] = 0.05
+        good, why = cut.find(lines, turns_of(lines), 60)
+        self.assertIn('mixed', why)
+        self.assertFalse(any(w['i'] <= 8 <= w['j'] for w in good), 'no window keeps the mixed line')
+        self.assertTrue(all(w['mix'] == 0.7 for w in good))
+
+    def test_two_roles_with_the_same_voice(self):
+        lines = talk('ABC', 24)
+        voices = {'A': [1.0, 0.0], 'B': [0.0, 1.0], 'C': [0.995, 0.0998]}  # C sounds like A
+        good, why = cut.find(lines, turns_of(lines), 80, voices)
+        self.assertEqual(good, [])
+        self.assertIn('same_voice', why)
+        good, _ = cut.find(lines, turns_of(lines), 80, {'A': [1.0, 0.0], 'B': [0.0, 1.0], 'C': [0.6, 0.8]})
+        self.assertTrue(good)
+        self.assertTrue(all(w['same'] == 0.8 for w in good))
+
+    def test_without_voiceprints_the_voice_checks_are_skipped(self):
+        lines = talk('AB', 20)
+        good, _ = cut.find(lines, turns_of(lines), 60)
+        self.assertTrue(good)
+        self.assertTrue(all('mix' not in w and 'same' not in w for w in good))
+
     def test_unlabelled_words(self):
         lines = talk('AB', 20)
         lines[3]['spk'] = None

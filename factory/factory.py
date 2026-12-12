@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import cut  # noqa: E402
 import fetch  # noqa: E402
-from lines import assign_speakers, words_to_lines  # noqa: E402
+from lines import apply_voices, assign_speakers, words_to_lines  # noqa: E402
 
 SITE = os.environ.get('SITE_URL', 'https://dub-it.pages.dev').rstrip('/')
 MAX_MANUAL_SECONDS = 600  # a pasted URL may be up to 10 minutes long
@@ -111,7 +111,20 @@ def process(vid, chain, work, rep):
     out.append(f'- language **{lang}** · {len(words)} words · {len(lines)} lines · {len(spk)} speakers')
     log(f'  {lang}: {len(words)} words, {len(lines)} lines, {len(spk)} speakers')
 
-    good, why = cut.find(lines, normal, duration)
+    # Voiceprints of each line's sentences: two people in one line, or one person as two speakers.
+    voices = None
+    try:
+        prints = transcribe.voiceprints(audio16, [p for l in lines for p in l['parts']])
+        voices = apply_voices(lines, prints)
+        usable = sum(1 for p in prints if p)
+        log(f'  voiceprints: {usable} of {len(prints)} sentences')
+        out.append(f'- voiceprints for {usable} of {len(prints)} sentences')
+    except Exception as e:  # noqa: BLE001 — the scene can still be made, but say the check didn't run
+        traceback.print_exc()
+        out.append(f'- ⚠ voice check skipped: {code(f"{type(e).__name__}: {str(e)[:200]}")}')
+    lap('voiceprints')
+
+    good, why = cut.find(lines, normal, duration, voices)
     if why:
         out.append('- windows turned down: ' + ', '.join(f'{cut.REASONS.get(k, k)} ×{n}' for k, n in sorted(why.items(), key=lambda x: -x[1])))
     if not good:
@@ -158,7 +171,7 @@ def process(vid, chain, work, rep):
         sl = cut.scene_lines(lines, w)
         for l in sl:
             l['gain'] = round(audio.rms(dialogue, w['a'] + l['t0'], w['a'] + l['t1']), 4)
-        checks = {key: w[key] for key in ('leak', 'heard', 'sep', 'overlap', 'speech', 'conf', 'share', 'changes', 'score', 'roles', 'speakers') if key in w}
+        checks = {key: w[key] for key in ('leak', 'heard', 'sep', 'overlap', 'speech', 'conf', 'share', 'changes', 'score', 'roles', 'speakers', 'split', 'mix', 'same') if key in w}
         data = {
             'source': 'yt', 'videoId': vid, 'start': w['a'], 'end': w['b'], 'lang': lang,
             'video': {'title': title, 'channel': channel, 'duration': info.get('duration'),
@@ -174,7 +187,8 @@ def process(vid, chain, work, rep):
         names = ', '.join(res.get('chars') or [])
         out.append(f"- ✅ **[{res.get('title')}]({SITE}/dev.html?scene={res['id']})** · {w['a']:.1f}–{w['b']:.1f} s ({w['b'] - w['a']:.0f} s) · "
                    f"{res.get('n')} roles of {res.get('speakers')} ({names}) · leak {w['leak']} ({w['sep']}) · "
-                   f"overlap {w.get('overlap', 0):.0%} · conf {w.get('conf', 0):.2f} · RO {'yes' if res.get('ro') else 'no'} · {kb} KB")
+                   f"overlap {w.get('overlap', 0):.0%} · conf {w.get('conf', 0):.2f} · voices mix {w.get('mix', '–')} same {w.get('same', '–')} · "
+                   f"RO {'yes' if res.get('ro') else 'no'} · {kb} KB")
         log(f"  scene {res['id']}: {res.get('title')}")
     lap('encode + upload')
     del t['start']

@@ -8,6 +8,7 @@ GAP_SAME_LINE = 0.6  # a pause shorter than this keeps the same speaker's words 
 MAX_LINE = 6.0       # lines longer than this are split, at a sentence end if there is one
 SENTENCE_END = ('.', '?', '!', '…')
 SOFT_END = (',', ';', ':', '—', '-')
+MIN_PART = 0.7       # sentences shorter than this join a neighbour before their voice is compared
 
 
 def fill_times(words):
@@ -60,6 +61,30 @@ def _split(ws, max_len):
     return _split(ws[:cut + 1], max_len) + _split(ws[cut + 1:], max_len)
 
 
+def _ends_sentence(word):
+    return word.strip().rstrip('"\'”’)»').endswith(SENTENCE_END)
+
+
+def sentence_parts(ws, min_len=MIN_PART):
+    """A line's sentences as (t0, t1) spans, for comparing their voices. A sentence shorter than min_len joins the
+    next one (the last joins the one before), because very short audio gives an unreliable voiceprint."""
+    spans, start = [], 0
+    for i, w in enumerate(ws):
+        if _ends_sentence(w['w']) or i == len(ws) - 1:
+            spans.append([ws[start]['t0'], ws[i]['t1']])
+            start = i + 1
+    out = []
+    for s in spans:
+        if out and out[-1][1] - out[-1][0] < min_len:
+            out[-1][1] = s[1]
+        else:
+            out.append(list(s))
+    if len(out) > 1 and out[-1][1] - out[-1][0] < min_len:
+        last = out.pop()
+        out[-1][1] = last[1]
+    return [(round(a, 3), round(b, 3)) for a, b in out]
+
+
 def _line(ws):
     probs = [w['p'] for w in ws if w.get('p') is not None]
     text = ' '.join(w['w'].strip() for w in ws if w['w'].strip())
@@ -70,6 +95,7 @@ def _line(ws):
         'text': text,
         'conf': sum(probs) / len(probs) if probs else None,
         'words': len(ws),
+        'parts': sentence_parts(ws),
     }
 
 
@@ -88,6 +114,36 @@ def words_to_lines(words, gap=GAP_SAME_LINE, max_len=MAX_LINE):
     for g in groups:
         out.extend(_line(part) for part in _split(g, max_len))
     return [l for l in out if l['text']]
+
+
+def unit(v):
+    n = sum(x * x for x in v) ** 0.5
+    return [x / n for x in v] if n > 0 else None
+
+
+def cos(a, b):
+    """Cosine similarity of two unit vectors."""
+    return sum(x * y for x, y in zip(a, b))
+
+
+def apply_voices(lines, embeddings):
+    """`embeddings`: one voiceprint (or None) per sentence part, in the order of the lines' parts. Sets each line's
+    'mix' (the lowest similarity between two of its sentences; low = two different people in one line, None when
+    it has under two usable sentences) and returns each speaker's average voice {speaker: unit vector}."""
+    k, sums = 0, {}
+    for l in lines:
+        vs = []
+        for _ in l.get('parts', []):
+            e = embeddings[k] if k < len(embeddings) else None
+            k += 1
+            e = unit(e) if e else None
+            if e:
+                vs.append(e)
+                acc = sums.setdefault(l['spk'], [0.0] * len(e))
+                for i, x in enumerate(e):
+                    acc[i] += x
+        l['mix'] = round(min(cos(a, b) for i, a in enumerate(vs) for b in vs[i + 1:]), 3) if len(vs) >= 2 else None
+    return {s: u for s, u in ((s, unit(v)) for s, v in sums.items()) if u}
 
 
 def _clip(spans, a, b):

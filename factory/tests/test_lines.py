@@ -1,6 +1,7 @@
 import unittest
 
-from lines import assign_speakers, fill_times, overlap_seconds, union_seconds, words_to_lines
+from lines import (apply_voices, assign_speakers, cos, fill_times, overlap_seconds, sentence_parts, union_seconds,
+                   words_to_lines)
 
 
 def W(w, t0, t1, p=0.9, spk=None):
@@ -70,6 +71,44 @@ class WordsToLines(unittest.TestCase):
 
     def test_empty_words_are_skipped(self):
         self.assertEqual(words_to_lines([W(' ', 0, 1, spk='A')]), [])
+
+
+class SentenceParts(unittest.TestCase):
+    def test_one_span_per_sentence(self):
+        ws = [W('Not', 0, 0.3), W('that.', 0.3, 1.5), W('Right,', 1.6, 1.9), W('Harold?', 1.9, 2.4),
+              W('Oh,', 2.6, 2.8), W('no!', 2.8, 3.1), W('No,', 3.3, 3.5), W('of', 3.5, 3.6), W('course', 3.6, 3.9), W('not.', 3.9, 4.3)]
+        # "Oh, no!" (0.5 s) is too short on its own and joins the next sentence
+        self.assertEqual(sentence_parts(ws), [(0, 1.5), (1.6, 2.4), (2.6, 4.3)])
+
+    def test_a_short_last_sentence_joins_the_one_before(self):
+        self.assertEqual(sentence_parts([W('Hello', 0, 0.5), W('there.', 0.5, 1.2), W('Hi.', 1.4, 1.7)]), [(0, 1.7)])
+
+    def test_no_punctuation_is_one_part(self):
+        self.assertEqual(sentence_parts([W('and', 0, 0.4), W('then', 0.5, 0.9)]), [(0, 0.9)])
+
+    def test_lines_carry_their_parts(self):
+        ls = words_to_lines([W('Go.', 0, 0.8, spk='A'), W('Now!', 0.9, 1.7, spk='A')])
+        self.assertEqual(ls[0]['parts'], [(0, 0.8), (0.9, 1.7)])
+
+
+class Voices(unittest.TestCase):
+    def test_two_people_in_one_line(self):
+        lines = [{'spk': 'A', 'parts': [(0, 1), (1, 2)]}, {'spk': 'B', 'parts': [(3, 4)]}, {'spk': 'A', 'parts': [(5, 6), (6, 7)]}]
+        prints = [[1, 0, 0], [0, 1, 0],   # line 1: two different voices
+                  [0, 0, 2],              # line 2: one sentence, not unit length
+                  [1, 0.1, 0], [0.9, 0, 0.1]]  # line 3: the same voice twice
+        voices = apply_voices(lines, prints)
+        self.assertAlmostEqual(lines[0]['mix'], 0.0)
+        self.assertIsNone(lines[1]['mix'], 'one sentence: nothing to compare')
+        self.assertGreater(lines[2]['mix'], 0.9)
+        self.assertEqual(set(voices), {'A', 'B'})
+        self.assertAlmostEqual(cos(voices['B'], [0, 0, 1]), 1.0)
+        self.assertAlmostEqual(sum(x * x for x in voices['A']), 1.0)
+
+    def test_missing_voiceprints_are_skipped(self):
+        lines = [{'spk': 'A', 'parts': [(0, 1), (1, 2)]}]
+        self.assertEqual(apply_voices(lines, [None, [1, 0]]), {'A': [1.0, 0.0]})
+        self.assertIsNone(lines[0]['mix'])
 
 
 class Overlap(unittest.TestCase):

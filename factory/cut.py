@@ -6,7 +6,7 @@ least as many roles as players. Smaller speakers are allowed: nobody plays them 
 """
 import re
 
-from lines import union_seconds, overlap_seconds
+from lines import cos, union_seconds, overlap_seconds
 
 MIN_WIN = 20.0
 MAX_WIN = 75.0
@@ -23,6 +23,8 @@ MAX_OVERLAP = 0.10  # share of the speech time with two people talking at once
 MIN_CONF = 0.6      # average word confidence
 MAX_SCENES = 5      # per video
 SPLIT_GAP = 0.25    # a new speaker this soon after a line that doesn't end a sentence = wrong speaker labels
+MIXED_SIM = 0.25    # two sentences of one line whose voices are less alike than this = two people in one line
+SAME_SIM = 0.85     # two roles whose voices are more alike than this = one person split in two
 
 # Why a window was turned down (the keys evaluate() returns), for the run summary.
 REASONS = {
@@ -35,6 +37,8 @@ REASONS = {
     'overlap': f'over {MAX_OVERLAP:.0%} overlapping speech',
     'conf': f'word confidence under {MIN_CONF}',
     'split': 'the speaker changes mid-sentence (wrong speaker labels)',
+    'mixed': 'two different voices in one line (speakers merged)',
+    'same_voice': 'two roles with the same voice (one speaker split)',
 }
 
 SENTENCE_END = re.compile(r'[.?!…\-—–][\s"\'”’)\]]*$')
@@ -80,8 +84,9 @@ def candidates(lines, duration):
             yield i, j, a, b
 
 
-def evaluate(seg, turns, a, b):
-    """Checks one window. Returns (reason key or None, details)."""
+def evaluate(seg, turns, a, b, voices=None):
+    """Checks one window. `voices`: each speaker's average voiceprint, when there are any. Returns (reason key or
+    None, details)."""
     length = b - a
     if any(l['spk'] is None for l in seg):
         return 'unlabelled', {}
@@ -99,6 +104,18 @@ def evaluate(seg, turns, a, b):
     info['split'] = mid_sentence_changes(seg)
     if info['split']:
         return 'split', info
+    mixes = [l['mix'] for l in seg if l.get('mix') is not None]
+    if mixes:
+        info['mix'] = min(mixes)
+        if info['mix'] < MIXED_SIM:
+            return 'mixed', info
+    if voices:
+        rs = sorted((r for r in roles if r in voices), key=str)
+        sims = [cos(voices[x], voices[y]) for i, x in enumerate(rs) for y in rs[i + 1:]]
+        if sims:
+            info['same'] = round(max(sims), 3)
+            if info['same'] > SAME_SIM:
+                return 'same_voice', info
     info['speech'] = round(union_seconds([(l['t0'], l['t1']) for l in seg], a, b) / length, 3)
     if info['speech'] < MIN_SPEECH:
         return 'speech', info
@@ -117,12 +134,12 @@ def evaluate(seg, turns, a, b):
     return None, info
 
 
-def find(lines, turns, duration):
+def find(lines, turns, duration, voices=None):
     """All windows that pass, best first, and how many failed for each reason."""
     lines = sorted(lines, key=lambda l: l['t0'])
     good, why = [], {}
     for i, j, a, b in candidates(lines, duration):
-        reason, info = evaluate(lines[i:j + 1], turns, a, b)
+        reason, info = evaluate(lines[i:j + 1], turns, a, b, voices)
         if reason:
             why[reason] = why.get(reason, 0) + 1
         else:

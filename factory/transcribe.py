@@ -77,9 +77,67 @@ def speakers(audio):
 
     normal = turns(out.speaker_diarization)
     exclusive = turns(getattr(out, 'exclusive_speaker_diarization', None) or out.speaker_diarization)
-    del pipe
+    global _diar
+    _diar = pipe  # kept for voiceprints()
     gc.collect()
     return normal, exclusive
+
+
+_diar = None
+EMBEDDER = 'pyannote/wespeaker-voxceleb-resnet34-LM'
+MIN_EMBED = 0.5  # seconds; shorter audio gives no usable voiceprint
+
+
+def _pipeline_embedder():
+    emb = getattr(_diar, '_embedding', None)
+    if emb is None:
+        raise RuntimeError('the diarization pipeline has no _embedding')
+    return lambda wav: emb(wav[None])  # (1, 1, samples) -> (1, dim)
+
+
+def _model_embedder():
+    from pyannote.audio import Inference, Model
+    try:
+        model = Model.from_pretrained(EMBEDDER, token=os.environ.get('HF_TOKEN'))
+    except TypeError:
+        model = Model.from_pretrained(EMBEDDER, use_auth_token=os.environ.get('HF_TOKEN'))
+    inf = Inference(model, window='whole')
+    return lambda wav: inf({'waveform': wav, 'sample_rate': SR})
+
+
+def voiceprints(audio, spans):
+    """A speaker embedding for each (t0, t1) span of the 16 kHz dialogue audio (a list of floats), or None when the
+    span is too short or the model gives nothing usable. Uses the diarization pipeline's own embedding model, or the
+    same model loaded on its own if that doesn't work."""
+    import torch
+
+    makers = [_pipeline_embedder, _model_embedder]
+    embed, errors = None, []
+    out = []
+    for t0, t1 in spans:
+        a, b = max(0, int(t0 * SR)), min(len(audio), int(t1 * SR))
+        if b - a < int(MIN_EMBED * SR):
+            out.append(None)
+            continue
+        wav = torch.from_numpy(np.ascontiguousarray(audio[a:b], dtype=np.float32))[None]  # (1 channel, samples)
+        while True:
+            if embed is None:
+                if not makers:
+                    raise RuntimeError('no speaker-embedding model worked: ' + ' | '.join(errors))
+                try:
+                    embed = makers.pop(0)()
+                except Exception as err:  # noqa: BLE001
+                    errors.append(f'{type(err).__name__}: {err}'[:200])
+                    continue
+            try:
+                with torch.no_grad():
+                    e = np.asarray(embed(wav), dtype=np.float64).reshape(-1)
+                break
+            except Exception as err:  # noqa: BLE001 — try the next way of making voiceprints
+                errors.append(f'{type(err).__name__}: {err}'[:200])
+                embed = None
+        out.append(e.tolist() if e.size and np.all(np.isfinite(e)) and np.any(e) else None)
+    return out
 
 
 _fw = None

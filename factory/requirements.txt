@@ -6,5 +6,6 @@ demucs==4.0.1                # removing the voices (htdemucs, two stems)
 audio-separator[cpu]         # the cleaner fallback separator (BS-RoFormer), only for scenes that leak voices
 yt-dlp[default]              # downloads (with yt-dlp-ejs; needs Deno)
 bgutil-ytdlp-pot-provider==2.0.2  # YouTube "proof of origin" tokens; must match the script's git tag in the workflow
+audioread                    # audio-separator imports it but does not declare it
 soundfile
 requests

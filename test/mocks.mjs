@@ -31,6 +31,17 @@ export function mockD1({ broken = false } = {}) {
       const ids = JSON.parse(a[0]);
       return { results: [...new Set([...scenes.values()].filter((r) => r.status !== 'off').map((r) => r.video_id))].filter((v) => ids.includes(v)).map((video_id) => ({ video_id })) };
     }
+    if (sql === `SELECT id, lang, title, data FROM scenes WHERE status = 'ai' ORDER BY created LIMIT ?`) {
+      return { results: [...scenes.values()].filter((r) => r.status === 'ai').sort((x, y) => x.created - y.created).slice(0, a[0]).map(({ id, lang, title, data }) => ({ id, lang, title, data })) };
+    }
+    if (sql === 'UPDATE scenes SET title = ?, data = ?, status = ? WHERE id = ? AND status = ?') {
+      const r = scenes.get(a[3]);
+      if (r && r.status === a[4]) Object.assign(r, { title: a[0], data: a[1], status: a[2] });
+      return { meta: { changes: r ? 1 : 0 } };
+    }
+    if (sql === `SELECT COUNT(*) AS c FROM scenes WHERE status = 'ai'`) {
+      return { results: [{ c: [...scenes.values()].filter((r) => r.status === 'ai').length }] };
+    }
     if (sql === 'SELECT n, status, COUNT(*) AS c FROM scenes GROUP BY n, status') {
       const g = new Map();
       for (const r of scenes.values()) { const k = r.n + '|' + r.status; g.set(k, (g.get(k) || 0) + 1); }
@@ -121,17 +132,18 @@ export function fakeAnswer(system, user) {
   return 'ok';
 }
 
-// Stand-in for Workers AI. `fail` makes it throw, `junk` answers with something unusable; `calls` counts requests.
+// Stand-in for Workers AI. `fail` makes it throw, `junk` answers with something unusable (`junkRo`: only the
+// translation); `calls` counts requests.
 export function mockAI() {
   const ai = {
-    calls: 0, fail: false, junk: false, prompts: [],
+    calls: 0, fail: false, junk: false, junkRo: false, prompts: [],
     async run(model, input) {
       ai.calls++;
       if (ai.fail) throw new Error('AI down');
       const system = input.input[0].content;
       const user = input.input[1].content;
       ai.prompts.push({ system, user });
-      const text = ai.junk ? 'I cannot help with that.' : fakeAnswer(system, user);
+      const text = ai.junk || (ai.junkRo && /into Romanian/.test(system)) ? 'I cannot help with that.' : fakeAnswer(system, user);
       return { output: [{ type: 'message', content: [{ type: 'output_text', text }] }] };
     },
   };

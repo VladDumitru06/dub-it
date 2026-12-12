@@ -316,22 +316,74 @@ let sceneId;
   assert.equal(data.ai.ro, 'original');
 }
 
-// ---- every AI service down: the scene is still saved, with plain names and no translation ----
+// ---- every AI service down: the scene is saved as 'ai' (waiting), with plain names and no translation ----
 {
   const e = newEnv();
   e.AI.fail = true;
   const r = await postScene(e, sceneJson());
   assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.status, 'ai');
   assert.deepEqual(r.body.chars, ['Character 1', 'Character 2', 'Character 3']);
   assert.equal(r.body.ro, false);
   assert.deepEqual(r.body.ai, { names: null, ro: null });
   const row = e.DB._scenes.get(r.body.id);
+  assert.equal(row.status, 'ai', 'not shown to players yet');
   assert.equal(row.title, "Casablanca (1942) - Here's Looking at You Scene", 'the video title stands in');
   const data = JSON.parse(row.data);
   assert.ok(data.chars.every((c) => c.fallback === true));
   assert.ok(data.lines.every((l) => l.ro === undefined));
+  assert.match(data.desc, /Rick \(Humphrey Bogart\)/, 'the description is kept for later');
   assert.ok(net.calls.ovh > 0 && net.calls.pollinations > 0, 'the keyless services were tried too');
   assert.ok(e.DB._ai.get('cloudflare').until > Date.now(), 'a failed service rests');
+
+  const pub = await call(e, 'GET', '/api/scenes/' + r.body.id);
+  assert.equal(pub.body.status, 'ai');
+  assert.equal(pub.body.desc, undefined, 'the description is never public');
+
+  // still down: nothing changes
+  let x = await call(e, 'POST', '/api/factory/redo-ai', { headers: auth, body: {} });
+  assert.equal(x.status, 200, JSON.stringify(x.body));
+  assert.deepEqual(x.body, { fixed: [], still: [r.body.id], left: 1 });
+  x = await call(e, 'POST', '/api/factory/redo-ai', { body: {} });
+  assert.equal(x.status, 401, 'needs the key');
+
+  // the AI is back (and its rest is over)
+  e.AI.fail = false;
+  e.DB._ai.clear();
+  const before = e.AI.prompts.length;
+  x = await call(e, 'POST', '/api/factory/redo-ai', { headers: auth, body: { limit: 3 } });
+  assert.deepEqual(x.body, { fixed: [r.body.id], still: [], left: 0 });
+  const fixedRow = e.DB._scenes.get(r.body.id);
+  assert.equal(fixedRow.status, 'ready');
+  assert.equal(fixedRow.title, 'Casablanca (1942): At the airport');
+  const d2 = JSON.parse(fixedRow.data);
+  assert.deepEqual(d2.chars.map((c) => c.name), ['Rick', 'Ilsa', 'Sam']);
+  assert.ok(d2.chars.every((c) => !('fallback' in c)));
+  assert.ok(d2.lines.every((l) => l.ro && l.ro.startsWith('RO ')), 'translated');
+  assert.equal(d2.desc, undefined, 'the description is dropped once done');
+  assert.equal(d2.ai.names, 'cloudflare');
+  assert.match(e.AI.prompts[before].user, /Video description:\nCLIP DESCRIPTION:/, 'the kept description is used');
+  assert.match(e.AI.prompts[before + 1].user, /\[Rick\]/, 'translated knowing who speaks');
+  x = await call(e, 'POST', '/api/factory/redo-ai', { headers: auth, body: {} });
+  assert.deepEqual(x.body, { fixed: [], still: [], left: 0 });
+}
+
+// ---- names fine but the translation failed: only the translation is redone ----
+{
+  const e = newEnv();
+  e.AI.junkRo = true;
+  const r = await postScene(e, sceneJson());
+  assert.equal(r.body.status, 'ai');
+  assert.deepEqual(r.body.chars, ['Rick', 'Ilsa', 'Sam']);
+  e.AI.junkRo = false;
+  e.DB._ai.clear();
+  const calls = e.AI.calls;
+  const x = await call(e, 'POST', '/api/factory/redo-ai', { headers: auth, body: {} });
+  assert.deepEqual(x.body.fixed, [r.body.id]);
+  assert.equal(e.AI.calls, calls + 1, 'the names are not asked for again');
+  const d = JSON.parse(e.DB._scenes.get(r.body.id).data);
+  assert.deepEqual(d.chars.map((c) => c.name), ['Rick', 'Ilsa', 'Sam']);
+  assert.ok(d.lines.every((l) => l.ro));
 }
 {
   const e = newEnv();

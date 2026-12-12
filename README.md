@@ -27,7 +27,11 @@ Live: https://dub-it.pages.dev · Health check: https://dub-it.pages.dev/api/hea
 
 ## Making scenes by hand
 
-GitHub → Actions → **Make scenes** → Run workflow → paste one or more YouTube links, separated by spaces. Each clip takes about 5–8 minutes. The run's summary page lists every new scene with a link to `dev.html?scene=<id>`. A video that gives no scene is remembered as rejected, with the reason.
+GitHub → Actions → **Make scenes** → Run workflow:
+- **Leave the links empty** to let the factory find clips itself (`factory/sources.json`: Movieclips uploads and searches for movie and sitcom scenes). "runners" is how many machines work at once (default 4), and "minutes" is how long each one works (default 100). About 50 clips per default run.
+- **Or paste one or more YouTube links**, separated by spaces. One machine makes those.
+
+Each clip takes about 7–10 minutes. The run's summary page lists every new scene with a link to `dev.html?scene=<id>`. A video that gives no scene is remembered as rejected, with the reason. Scenes saved while the AI was busy wait as `ai` and get their names and Romanian on the next run.
 
 Repository secrets the factory needs:
 

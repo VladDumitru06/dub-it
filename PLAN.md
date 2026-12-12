@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS scenes (
   lang TEXT NOT NULL,           -- language of the original lines, e.g. 'en'
   title TEXT NOT NULL,          -- e.g. "Casablanca (1942): Here's looking at you, kid"
   data TEXT NOT NULL,           -- JSON, see below
-  status TEXT NOT NULL,         -- 'ready' | 'broken' | 'off'
+  status TEXT NOT NULL,         -- 'ready' | 'ai' (waiting for names/translation) | 'broken' | 'off'
   plays INTEGER NOT NULL DEFAULT 0,
   reports INTEGER NOT NULL DEFAULT 0,
   created INTEGER NOT NULL
@@ -307,6 +307,7 @@ sp.stop(); sp.resync(); sp.setOptions({...}); sp.destroy();
 | `POST /api/factory/scene` | factory | multipart: `scene` (JSON) + `bg` + `voice` (m4a); see below (**done**) |
 | `POST /api/factory/reject` | factory | `{videoId, reason}`: remember a video that gave no scene (**done**) |
 | `POST /api/factory/status` | factory | `{rows:[{name, until, ok, failed, err}]}`: the download chain's state (**done**) |
+| `POST /api/factory/redo-ai` | factory | `{limit}` → `{fixed, still, left}`: names and translates scenes saved while every AI service was busy (status `ai`), oldest first, only what is missing; done → `ready` (**done**) |
 | `GET /api/factory/status` | **anyone** | chain state, scene counts by status and n, reject count; never ids (**done**) |
 
 All `/api/factory/*` routes except `GET /api/factory/status` need `Authorization: Bearer <FACTORY_KEY>` (503 when the secret is missing, 401 for a wrong key, compared in constant time). `FACTORY_KEY` is a Pages secret (`wrangler pages secret put FACTORY_KEY --project-name dub-it`) and a GitHub Actions secret.
@@ -318,7 +319,7 @@ All `/api/factory/*` routes except `GET /api/factory/status` need `Authorization
    - Names (30 s): video title, channel, **the video description** (Movieclips descriptions name the characters; it starts at "CLIP DESCRIPTION" when there is one, links removed, never stored) and the speaker-labelled transcript in; JSON `{title: "Movie (Year): short scene name", names: [...]}` out, one distinct name per speaker, ≤ 16 characters. Fallback: "Character N" with `fallback: true`, and the video title. Without the description the AI guessed wrong (it called Mia "Jules" in Pulp Fiction).
    - Romanian (medium effort): numbered lines **with the speaker's name** (`1. [Mia] …`) and a short note about the clip in; the same numbers out; plain spoken Romanian about as long as the original, agreeing with the speaker's gender. Skipped when `lang` is `ro`; on failure the scene is saved without `ro`.
 4. Colours from a 10-colour palette.
-5. Write `scenes/<id>/bg.m4a` and `voice.m4a` to R2, insert the row with `status = 'ready'`.
+5. Write `scenes/<id>/bg.m4a` and `voice.m4a` to R2, insert the row with `status = 'ready'`. If the names fell back or the translation failed, the status is `ai` instead (players never get it) and the video description is kept privately in `data.desc`, so `redo-ai` can finish the job later. The factory calls `redo-ai` when it plans a run and at the end of each runner.
 
 ## 8. The scene factory (`factory/`, GitHub Actions, CPU only)
 
@@ -333,19 +334,28 @@ All `/api/factory/*` routes except `GET /api/factory/status` need `Authorization
 on:
   workflow_dispatch:
     inputs:
-      url: { description: "YouTube link(s), separated by spaces", required: true }
-  # phase 3: schedule: [{ cron: "0 2 * * *" }]   (nightly, 04:00 Romanian time) → factory.py run
+      url:     "YouTube link(s), separated by spaces. Empty = find clips automatically"
+      runners: "Automatic: how many runners work at once" (default 4, 1–10)
+      minutes: "Automatic: minutes of work for each runner" (default 100, 20–300)
+  # phase 3: schedule: [{ cron: … }] → the same, automatic
+concurrency: factory   # one run at a time; its runners work in parallel
 jobs:
-  make-scenes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    concurrency: factory
-    steps: checkout → check secrets → setup-python 3.12 → compileall + unit tests → setup-uv → setup-deno
-           → apt ffmpeg → bgutil script (git clone at the pinned tag, deno install)
+  plan:          # light, no models: check secrets → unit tests → redo-ai → factory.py plan
+                 # pasted links → one job; empty → find clips (factory/find.py) and deal them out
+                 # outputs: matrix ({part, ids, budget, auto} per runner) and timeout (minutes + 35)
+  make-scenes:   # one per matrix entry, in parallel, fail-fast off
+    steps: checkout → setup-python 3.12 → setup-uv → setup-deno → apt ffmpeg → bgutil script (pinned tag)
            → restore the newest model cache → uv pip install --system --torch-backend=cpu -r factory/requirements.txt
-           → python factory/factory.py add "$URLS" --budget 45m
-           → save a new model cache only if model files changed (a cache key can't be overwritten)
+           → python factory/factory.py add "$IDS" --budget <minutes>m [--skip-rejected]
+           → save a new model cache only if model files changed (key: run id + runner number)
 ```
+
+**Finding clips automatically** (`factory/find.py`, `factory/sources.json`):
+- Listing and searching YouTube work from GitHub's servers **without cookies**, so finding never uses the cookie account; only the downloads do.
+- Sources: a random stretch of 250 uploads among the newest 6,000 on Movieclips, plus 14 random searches out of about 45 (movie scenes by situation, Pixar/DreamWorks/Disney, sitcoms and TV dramas), 30 results each. Search results must say "scene" or "clip" in the title.
+- Dropped: titles that aren't a scene (trailer, review, reaction, explained, compilation, interview (not "job interview"), bloopers, top 10, songs, dance, music…), clips outside 75–330 s, videos already made or rejected.
+- Sources take turns when picking, so one channel doesn't fill a batch. Each runner gets about `minutes / 7 + 3` clips; ones it has no time for are simply picked again another day.
+- One runner makes roughly one clip every 7–10 minutes. 4 runners × 100 minutes ≈ 50 clips ≈ 540 runner-minutes. A private repo gets 2,000 free minutes a month, so watch the usage page; a public repo would get unlimited minutes and 4-core runners.
 
 Secrets:
 - `FACTORY_KEY`

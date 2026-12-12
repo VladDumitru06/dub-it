@@ -103,6 +103,17 @@ class Find(unittest.TestCase):
         self.assertEqual(cut.mid_sentence_changes([L('A', 0, 1, text='and then'), L('A', 1.05, 2, text='he left.')]), 0,
                          'same speaker: not a change')
 
+    def test_a_sentence_carried_on_by_another_speaker(self):
+        f = cut.mid_sentence_changes
+        self.assertEqual(f([L('A', 0, 1, text='We offer only happiness'), L('B', 2.0, 3, text='and good greetings.')]), 1)
+        self.assertEqual(f([L('A', 0, 1, text='We offer only happiness'), L('B', 3.5, 4, text='and good greetings.')]), 0,
+                         'a long pause: a new turn')
+        self.assertEqual(f([L('A', 0, 1, text='So I said'), L('B', 1.6, 3, text='What did you say?')]), 0,
+                         'a new sentence: fine')
+        self.assertEqual(f([L('A', 0, 1, text='Go home.'), L('B', 1.6, 3, text='and stay there.')]), 0,
+                         'the first line ended a sentence')
+        self.assertEqual(f([L('A', 0, 1, text='I think'), L('B', 1.6, 3, text='"maybe" is fine.')]), 1)
+
     def test_two_voices_in_one_line(self):
         lines = talk('AB', 20)
         for l in lines:

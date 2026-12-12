@@ -23,6 +23,7 @@ MAX_OVERLAP = 0.10  # share of the speech time with two people talking at once
 MIN_CONF = 0.6      # average word confidence
 MAX_SCENES = 5      # per video
 SPLIT_GAP = 0.25    # a new speaker this soon after a line that doesn't end a sentence = wrong speaker labels
+CONTINUE_GAP = 2.0  # …or a new speaker whose line starts in lowercase this soon after (the sentence goes on)
 MIXED_SIM = 0.25    # two sentences of one line whose voices are less alike than this = two people in one line
 SAME_SIM = 0.55     # two roles whose voices are more alike than this = one person split in two (Shrek 2's Donkey
                     # came out as two speakers at 0.57)
@@ -45,11 +46,24 @@ REASONS = {
 SENTENCE_END = re.compile(r'[.?!…\-—–][\s"\'”’)\]]*$')
 
 
+def _goes_on(text):
+    """The line starts in lowercase: Whisper writes it as the rest of a sentence, not a new one."""
+    first = text.strip().lstrip('"\'“‘(¿¡…-—– ')[:1]
+    return first.isalpha() and first.islower()
+
+
 def mid_sentence_changes(seg):
-    """Speaker changes straight after a line that stops mid-sentence. Real people hand over at the end of a
-    sentence or after a pause; diarization that splits one voice in two often changes speaker mid-sentence."""
-    return sum(1 for x, y in zip(seg, seg[1:])
-               if x['spk'] != y['spk'] and y['t0'] - x['t1'] < SPLIT_GAP and not SENTENCE_END.search(x['text'].strip()))
+    """Speaker changes after a line that stops mid-sentence: straight after it, or a little later when the new
+    line carries on the sentence in lowercase ("…We offer only happiness | and good greetings."). Real people
+    hand over at the end of a sentence or after a pause; diarization that splits one voice in two doesn't."""
+    n = 0
+    for x, y in zip(seg, seg[1:]):
+        if x['spk'] == y['spk'] or SENTENCE_END.search(x['text'].strip()):
+            continue
+        gap = y['t0'] - x['t1']
+        if gap < SPLIT_GAP or (gap < CONTINUE_GAP and _goes_on(y['text'])):
+            n += 1
+    return n
 
 
 def roles_of(lines):

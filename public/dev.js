@@ -4,6 +4,7 @@ import { ScenePlayer, castRoles } from './scene-player.js';
 import { STATE_NAME } from './yt.js';
 
 const RECENT = 'dubit:recent';
+const PLAYERS = 'dubit:players';
 const NUDGE = 'dubit:nudge';
 const $ = (sel, root = document) => root.querySelector(sel);
 const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
@@ -33,6 +34,24 @@ const head = () => h('h1', null, h('span', { class: 'logo' }, 'Dub It'), ' · pr
 const id = (new URLSearchParams(location.search).get('scene') || '').trim().toLowerCase();
 if (id) open(id); else picker();
 
+// A random ready scene for N players (as the game picks), skipping the ones opened on this phone when it can.
+function randomBox() {
+  const sel = h('select', { 'aria-label': 'Câți jucători' },
+    [2, 3, 4, 5, 6].map((n) => h('option', { value: String(n), selected: Number(lsGet(PLAYERS, 2)) === n }, `${n} jucători`)));
+  const err = h('p', { class: 'bad small', hidden: true });
+  const go = async () => {
+    lsSet(PLAYERS, Number(sel.value));
+    const not = lsGet(RECENT, []).map((r) => r.id).slice(0, 100).join(',');
+    try {
+      const r = await fetch(`/api/scenes/random?players=${sel.value}&not=${not}`);
+      if (r.status === 404) throw new Error(`Nu există încă scene pentru ${sel.value} jucători.`);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      location.search = '?scene=' + (await r.json()).id;
+    } catch (e) { err.hidden = false; err.textContent = e.message; }
+  };
+  return h('div', { class: 'stack' }, h('div', { class: 'row' }, sel, h('button', { class: 'btn primary', onclick: go }, '🎲 Scenă la întâmplare')), err);
+}
+
 function picker(msg) {
   const input = h('input', { type: 'text', placeholder: 'ID-ul scenei (10 caractere)', autocomplete: 'off', style: 'flex:1' });
   const go = () => { const v = input.value.trim().toLowerCase(); if (v) location.search = '?scene=' + encodeURIComponent(v); };
@@ -41,6 +60,7 @@ function picker(msg) {
   app.replaceChildren(
     head(),
     msg ? h('p', { class: 'bad' }, msg) : null,
+    h('div', { class: 'card stack' }, randomBox()),
     h('div', { class: 'card stack' },
       h('p', { class: 'muted small' }, 'Linkul fiecărei scene noi e în rezumatul rulării „Make scenes” de pe GitHub.'),
       h('div', { class: 'row' }, input, h('button', { class: 'btn primary', onclick: go }, 'Deschide'))),
@@ -183,6 +203,7 @@ function render(scene) {
         h('span', { class: 'muted small' }, 'Dacă sunetul vine înaintea imaginii, mută spre dreapta. Se ține minte pe acest telefon.'))),
     h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('span', null, 'Decalaj sunet–imagine'), big), stats, logEl),
     h('div', { class: 'card stack' }, h('h2', null, 'Replici'), h('p', { class: 'muted small' }, 'Atinge o replică ca să pornești de acolo.'), linesEl),
+    h('div', { class: 'card stack' }, h('h2', null, 'Altă scenă'), randomBox()),
     h('p', { class: 'muted small' },
       `Verificări: voci în fundal ${checks.leak ?? '?'} cuvinte (${checks.sep ?? '?'})${checks.heard ? ` „${checks.heard}”` : ''} · ` +
       `vorbit peste ${checks.overlap != null ? Math.round(checks.overlap * 100) + '%' : '?'} · încredere ${checks.conf ?? '?'} · ` +

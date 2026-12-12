@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { mockD1, mockR2, mockAI, mockFetch } from './mocks.mjs';
 import { handle, VERSION } from '../lib/api.js';
-import { parseRange, roleFlags } from '../lib/scenes.js';
+import { parseRange, roleFlags, pickScene } from '../lib/scenes.js';
 import { parseNames, parseNumbered, shortName, checkScene, voiceHints } from '../lib/factory-api.js';
 
 const net = mockFetch();
@@ -319,6 +319,32 @@ let sceneId;
   assert.equal(checkScene(sceneJson()).pitch, null);
   assert.equal(voiceHints(null), '');
   assert.equal(voiceHints([null, null]), '');
+}
+
+// ---- a random scene for N players: at least N roles, the closest first ----
+{
+  const rows = [{ id: 'a', n: 2 }, { id: 'b', n: 2 }, { id: 'c', n: 3 }, { id: 'd', n: 5 }];
+  assert.ok(['a', 'b'].includes(pickScene(rows, 2)));
+  assert.equal(pickScene(rows, 3), 'c');
+  assert.equal(pickScene(rows, 4), 'd', 'more roles than players is fine');
+  assert.equal(pickScene(rows, 6), null);
+  assert.equal(pickScene(rows, 2, ['a']), 'b', 'skips scenes already played');
+  assert.equal(pickScene(rows, 2, ['a', 'b']), 'c', 'a fresh scene with an extra role beats a repeat');
+  assert.ok(['a', 'b'].includes(pickScene(rows, 2, ['a', 'b', 'c', 'd'])), 'all played: the closest again');
+  assert.equal(pickScene(rows, 3, ['c']), 'd', 'the next size up before repeating');
+
+  const e = newEnv();
+  let r = await call(e, 'GET', '/api/scenes/random?players=2');
+  assert.equal(r.status, 404);
+  const s1 = await postScene(e, sceneJson());
+  const sceneN = e.DB._scenes.get(s1.body.id).n;
+  r = await call(e, 'GET', '/api/scenes/random?players=2');
+  assert.deepEqual(r.body, { id: s1.body.id });
+  r = await call(e, 'GET', `/api/scenes/random?players=${sceneN + 1}`);
+  assert.equal(r.status, 404, 'not enough roles');
+  e.DB._scenes.get(s1.body.id).status = 'ai';
+  r = await call(e, 'GET', '/api/scenes/random?players=2');
+  assert.equal(r.status, 404, 'only ready scenes');
 }
 
 // ---- a Romanian scene is not translated ----

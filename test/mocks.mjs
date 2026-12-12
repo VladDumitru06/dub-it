@@ -31,6 +31,9 @@ export function mockD1({ broken = false } = {}) {
       const ids = JSON.parse(a[0]);
       return { results: [...new Set([...scenes.values()].filter((r) => r.status !== 'off').map((r) => r.video_id))].filter((v) => ids.includes(v)).map((video_id) => ({ video_id })) };
     }
+    if (sql === `SELECT id, n FROM scenes WHERE status = 'ready' AND n >= ?`) {
+      return { results: [...scenes.values()].filter((r) => r.status === 'ready' && r.n >= a[0]).map(({ id, n }) => ({ id, n })) };
+    }
     if (sql === `SELECT id, lang, title, data FROM scenes WHERE status = 'ai' ORDER BY created LIMIT ?`) {
       return { results: [...scenes.values()].filter((r) => r.status === 'ai').sort((x, y) => x.created - y.created).slice(0, a[0]).map(({ id, lang, title, data }) => ({ id, lang, title, data })) };
     }

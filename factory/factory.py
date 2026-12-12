@@ -1,6 +1,7 @@
 """The scene factory. Runs on GitHub Actions (.github/workflows/factory.yml), never on a home PC.
 
-    python factory/factory.py add "<YouTube URL> [<URL> …]" [--budget 45m]
+    python factory/factory.py add "<YouTube URL> [<URL> …]" [--budget 45m] [--skip-rejected]
+    python factory/factory.py plan [--urls "<URLs>"] [--runners 4] [--minutes 100]   (prints the workflow's job list)
 
 For each video: details → audio → remove voices → who says what → find scenes → voice-leak test → encode →
 upload. Videos that give no scene are remembered as rejected. A summary with a preview link for each new scene
@@ -204,7 +205,7 @@ def process(vid, chain, work, rep):
     return made
 
 
-def add(urls, budget):
+def add(urls, budget, skip_rejected=False):
     import upload
 
     end_by = time.time() + budget
@@ -231,6 +232,9 @@ def add(urls, budget):
         out = rep['lines']
         if vid in known.get('used', []):
             report.video(vid, vid, ['- already has scenes; skipped'])
+            continue
+        if skip_rejected and vid in known.get('rejected', []):
+            report.video(vid, vid, ['- rejected before; skipped'])
             continue
         if time.time() > end_by:
             report.video(vid, vid, ['- skipped: the run is out of time; paste it again'])
@@ -261,15 +265,71 @@ def add(urls, budget):
     return 1 if report.crashed else 0
 
 
+def plan(urls, runners, minutes):
+    """The workflow's job list. Pasted URLs: one job. Otherwise find clips automatically and share them out
+    between `runners` jobs of `minutes` each. Writes 'matrix' and 'timeout' to GITHUB_OUTPUT (or prints them)."""
+    import json
+
+    import find
+    import upload
+
+    lines = []
+    if urls.strip():
+        jobs = [{'part': 1, 'ids': urls.strip(), 'budget': 45, 'auto': False}]
+        timeout = 75
+        lines.append(f'Pasted links: {len(fetch.split_urls(urls))}')
+    else:
+        runners = max(1, min(int(runners), 10))
+        minutes = max(20, min(int(minutes), 300))
+        want = find.videos_per_runner(minutes) * runners
+        found, notes = find.gather(find.load_sources(), log=log)
+        ids = list(dict.fromkeys(e['id'] for e in found if e.get('id')))
+        skip = set()
+        for k in range(0, len(ids), 400):
+            kn = upload.known(ids[k:k + 400])
+            skip.update(kn.get('used', []))
+            skip.update(kn.get('rejected', []))
+        picked = find.pick(found, skip, want)
+        parts = find.split(picked, runners)
+        jobs = [{'part': i + 1, 'ids': ' '.join(e['id'] for e in p), 'budget': minutes, 'auto': True} for i, p in enumerate(parts)]
+        timeout = minutes + 35
+        lines.append(f'Listed {len(ids)} videos ({len(skip)} already made or rejected); picked {len(picked)} for {len(jobs)} runner(s) of {minutes} min.')
+        lines += ['- ' + n for n in notes]
+        for i, p in enumerate(parts):
+            lines.append(f'\n**Runner {i + 1}:** ' + ' · '.join(f"[{(e.get('title') or e['id'])[:60].replace('[', '(').replace(']', ')')}](https://www.youtube.com/watch?v={e['id']})" for e in p))
+        if not jobs:
+            raise SystemExit('No new clips found: add searches or channels to factory/sources.json.')
+    out = {'matrix': json.dumps({'include': jobs}), 'timeout': str(timeout)}
+    path = os.environ.get('GITHUB_OUTPUT')
+    if path:
+        with open(path, 'a', encoding='utf-8') as f:
+            for k, v in out.items():
+                f.write(f'{k}={v}\n')
+    summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    if summary:
+        with open(summary, 'a', encoding='utf-8') as f:
+            f.write('## Plan\n\n' + '\n'.join(lines) + '\n')
+    log('\n'.join(lines))
+    log(json.dumps(out, indent=1))
+    return 0
+
+
 def main():
     p = argparse.ArgumentParser(description='Dub It scene factory')
     sub = p.add_subparsers(dest='cmd', required=True)
     a = sub.add_parser('add', help='turn pasted YouTube URLs into scenes')
     a.add_argument('urls', nargs='+')
     a.add_argument('--budget', default='45m', help='stop starting new videos after this long (e.g. 45m)')
+    a.add_argument('--skip-rejected', action='store_true', help='skip videos rejected before (automatic runs)')
+    pl = sub.add_parser('plan', help="the workflow's job list: pasted URLs, or clips found automatically")
+    pl.add_argument('--urls', default='')
+    pl.add_argument('--runners', default='4')
+    pl.add_argument('--minutes', default='100')
     args = p.parse_args()
     if args.cmd == 'add':
-        sys.exit(add(' '.join(args.urls), parse_budget(args.budget)))
+        sys.exit(add(' '.join(args.urls), parse_budget(args.budget), args.skip_rejected))
+    if args.cmd == 'plan':
+        sys.exit(plan(args.urls, args.runners, args.minutes))
 
 
 if __name__ == '__main__':

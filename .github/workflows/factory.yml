@@ -1,5 +1,8 @@
 # The scene factory: turns YouTube videos into scenes (PLAN.md section 8). Runs on GitHub's servers, CPU only.
-# By hand: Actions → "Make scenes" → Run workflow → paste one or more YouTube links (separated by spaces).
+# Actions → "Make scenes" → Run workflow:
+#   - leave the links empty: clips are found automatically (factory/sources.json) and shared out between several
+#     runners working at once;
+#   - or paste one or more YouTube links (separated by spaces): one runner makes those.
 # The run's summary page lists each new scene with a link to preview it.
 name: Make scenes
 
@@ -7,8 +10,17 @@ on:
   workflow_dispatch:
     inputs:
       url:
-        description: "YouTube link(s) to turn into scenes (several: separate them with spaces)"
-        required: true
+        description: "YouTube link(s) to turn into scenes, separated by spaces. Empty = find clips automatically"
+        required: false
+        default: ""
+      runners:
+        description: "Automatic: how many runners work at once (1-10)"
+        required: false
+        default: "4"
+      minutes:
+        description: "Automatic: minutes of work for each runner (20-300)"
+        required: false
+        default: "100"
 
 concurrency:
   group: factory
@@ -19,17 +31,21 @@ env:
   SITE_URL: https://dub-it.pages.dev
 
 jobs:
-  make-scenes:
+  # Unit tests, then the job list: the pasted links, or clips found automatically (listing and searching YouTube
+  # work from GitHub's servers without cookies). Light: no models.
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      timeout: ${{ steps.plan.outputs.timeout }}
     env:
       FACTORY_KEY: ${{ secrets.FACTORY_KEY }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       YT_COOKIES: ${{ secrets.YT_COOKIES }}
       URLS: ${{ inputs.url }}
-      BGUTIL_HOME: /home/runner/bgutil-ytdlp-pot-provider/server
-      SEPARATOR_MODELS: /home/runner/.cache/audio-separator
-      HF_HUB_DISABLE_PROGRESS_BARS: "1"
+      RUNNERS: ${{ inputs.runners || '4' }}
+      MINUTES: ${{ inputs.minutes || '100' }}
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v5
@@ -50,6 +66,42 @@ jobs:
         run: |
           python -m compileall -q factory
           python -m unittest discover -s factory/tests -t factory
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Find clips
+        id: plan
+        run: |
+          pip install -q "yt-dlp[default]" requests
+          python factory/factory.py plan --urls "$URLS" --runners "$RUNNERS" --minutes "$MINUTES"
+
+  make-scenes:
+    needs: plan
+    name: make-scenes ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeout) }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      FACTORY_KEY: ${{ secrets.FACTORY_KEY }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      YT_COOKIES: ${{ secrets.YT_COOKIES }}
+      IDS: ${{ matrix.ids }}
+      BUDGET: ${{ matrix.budget }}
+      SKIP_REJECTED: ${{ matrix.auto && '--skip-rejected' || '' }}
+      BGUTIL_HOME: /home/runner/bgutil-ytdlp-pot-provider/server
+      SEPARATOR_MODELS: /home/runner/.cache/audio-separator
+      HF_HUB_DISABLE_PROGRESS_BARS: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
 
       - uses: astral-sh/setup-uv@v7
         with:
@@ -82,7 +134,7 @@ jobs:
             ~/.cache/huggingface
             ~/.cache/torch
             ~/.cache/audio-separator
-          key: factory-models-v2-${{ github.run_id }}
+          key: factory-models-v2-${{ github.run_id }}-${{ strategy.job-index }}
           restore-keys: factory-models-v2-
 
       - name: List model files
@@ -98,7 +150,7 @@ jobs:
           yt-dlp --version
 
       - name: Make scenes
-        run: python factory/factory.py add "$URLS" --budget 45m
+        run: python factory/factory.py add "$IDS" --budget "${BUDGET}m" $SKIP_REJECTED
 
       - name: Did the model files change?
         id: models
@@ -115,4 +167,4 @@ jobs:
             ~/.cache/huggingface
             ~/.cache/torch
             ~/.cache/audio-separator
-          key: factory-models-v2-${{ github.run_id }}
+          key: factory-models-v2-${{ github.run_id }}-${{ strategy.job-index }}

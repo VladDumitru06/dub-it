@@ -36,6 +36,8 @@
   ol li { margin: 6px 0; }
   ol li::marker { color: var(--yellow); font-weight: 600; }
   .back { display: inline-block; margin-top: 22px; color: var(--muted); }
+  .try { display: block; width: fit-content; margin: 22px auto 0; padding: 12px 22px; border-radius: 999px; font-weight: 600; color: #1a1030; text-decoration: none;
+    background: linear-gradient(90deg, var(--pink), var(--orange) 55%, var(--yellow)); }
   @media (prefers-reduced-motion: reduce) { main, .clap { animation: none; } }
 </style>
 </head>
@@ -52,21 +54,22 @@
     <p data-t="intro">Un joc de petrecere cu scene din filme.</p>
     <ol>
       <li data-t="s1">Intrați toți în cameră de pe telefon.</li>
-      <li data-t="s2">Primiți o scenă cu exact atâtea personaje câți jucători sunteți.</li>
+      <li data-t="s2">Primiți o scenă cu cel puțin atâtea personaje câți jucători sunteți.</li>
       <li data-t="s3">Fiecare primește un personaj și îi înregistrează replicile.</li>
       <li data-t="s4">La final vă uitați la scenă cu vocile voastre.</li>
     </ol>
   </div>
+  <a class="try" href="/dev.html" data-t="try">Încearcă o scenă →</a>
   <a class="back" href="https://vlads-games.pages.dev" data-t="more">Alte jocuri →</a>
 </main>
 <script>
   var T = {
     ro: { title: 'Dub It · în curând', soon: 'În curând', intro: 'Un joc de petrecere cu scene din filme.',
-      s1: 'Intrați toți în cameră de pe telefon.', s2: 'Primiți o scenă cu exact atâtea personaje câți jucători sunteți.',
-      s3: 'Fiecare primește un personaj și îi înregistrează replicile.', s4: 'La final vă uitați la scenă cu vocile voastre.', more: 'Alte jocuri →' },
+      s1: 'Intrați toți în cameră de pe telefon.', s2: 'Primiți o scenă cu cel puțin atâtea personaje câți jucători sunteți.',
+      s3: 'Fiecare primește un personaj și îi înregistrează replicile.', s4: 'La final vă uitați la scenă cu vocile voastre.', more: 'Alte jocuri →', try: 'Încearcă o scenă →' },
     en: { title: 'Dub It · coming soon', soon: 'Coming soon', intro: 'A party game with movie scenes.',
-      s1: 'Everyone joins the room from their phone.', s2: 'You get a scene with exactly as many characters as there are players.',
-      s3: 'Each player gets a character and records their lines.', s4: 'At the end you watch the scene with your own voices.', more: 'More games →' }
+      s1: 'Everyone joins the room from their phone.', s2: 'You get a scene with at least as many characters as there are players.',
+      s3: 'Each player gets a character and records their lines.', s4: 'At the end you watch the scene with your own voices.', more: 'More games →', try: 'Try a scene →' }
   };
   function setLang(l) {
     if (!T[l]) l = 'ro';

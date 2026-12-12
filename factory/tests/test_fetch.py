@@ -1,6 +1,9 @@
+import json
 import os
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import fetch
@@ -80,6 +83,32 @@ class Usable(unittest.TestCase):
                  ({'age_limit': 18}, 'age'), ({'live_status': 'is_live'}, 'live'), ({'availability': 'subscriber_only'}, 'availability')]
         for change, word in cases:
             self.assertIn(word, fetch.usable({**self.ok, **change}, 600), change)
+
+
+class Prefetched(unittest.TestCase):
+    def test_a_downloaded_video(self):
+        with tempfile.TemporaryDirectory() as root:
+            d = Path(root) / 'abcdefghijk'
+            d.mkdir()
+            (d / 'info.json').write_text(json.dumps({'id': 'abcdefghijk', 'title': 'T'}), encoding='utf-8')
+            (d / 'source.webm').write_bytes(b'x')
+            (d / 'method.txt').write_text('yt-dlp + token plugin + cookies', encoding='utf-8')
+            info, label, src = fetch.prefetched(root, 'abcdefghijk')
+            self.assertEqual(info['title'], 'T')
+            self.assertEqual(label, 'yt-dlp + token plugin + cookies')
+            self.assertEqual(src.name, 'source.webm')
+
+    def test_missing_or_half_done(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIsNone(fetch.prefetched(root, 'abcdefghijk'))
+            d = Path(root) / 'abcdefghijk'
+            d.mkdir()
+            (d / 'info.json').write_text('{}', encoding='utf-8')
+            (d / 'source.webm.part').write_bytes(b'x')
+            self.assertIsNone(fetch.prefetched(root, 'abcdefghijk'), 'an unfinished download does not count')
+            (d / 'info.json').write_text('not json', encoding='utf-8')
+            (d / 'source.m4a').write_bytes(b'x')
+            self.assertIsNone(fetch.prefetched(root, 'abcdefghijk'))
 
 
 if __name__ == '__main__':

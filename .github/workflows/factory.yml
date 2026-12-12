@@ -32,13 +32,16 @@ env:
 
 jobs:
   # Unit tests, then the job list: the pasted links, or clips found automatically (listing and searching YouTube
-  # work from GitHub's servers without cookies). Light: no models.
+  # work from GitHub's servers without cookies). Then it downloads every job's audio itself, one video at a time
+  # from this one address, and hands the files to the runners: the cookies are used from one place only, and a run
+  # whose downloads are all blocked stops here instead of starting the runners. Light: no models.
   plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 50
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       timeout: ${{ steps.plan.outputs.timeout }}
+      count: ${{ steps.plan.outputs.count }}
     env:
       FACTORY_KEY: ${{ secrets.FACTORY_KEY }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -46,6 +49,8 @@ jobs:
       URLS: ${{ inputs.url }}
       RUNNERS: ${{ inputs.runners || '4' }}
       MINUTES: ${{ inputs.minutes || '100' }}
+      BGUTIL_HOME: /home/runner/bgutil-ytdlp-pot-provider/server
+      PREFETCH_DIR: prefetch
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v5
@@ -71,14 +76,30 @@ jobs:
         with:
           deno-version: v2.x
 
-      - name: Find clips
+      - name: Token plugin script (bgutil, Deno)
+        run: |
+          git clone -q --depth 1 --single-branch --branch "$BGUTIL_VERSION" https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git ~/bgutil-ytdlp-pot-provider
+          cd ~/bgutil-ytdlp-pot-provider/server
+          deno install --allow-scripts=npm:canvas --frozen > /dev/null
+
+      - name: Find clips and download them
         id: plan
         run: |
-          pip install -q "yt-dlp[default]" requests
+          pip install -q "yt-dlp[default]" requests "bgutil-ytdlp-pot-provider==$BGUTIL_VERSION"
           python factory/factory.py plan --urls "$URLS" --runners "$RUNNERS" --minutes "$MINUTES"
+
+      - name: Hand the audio to the runners
+        if: steps.plan.outputs.count != '' && steps.plan.outputs.count != '0'
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio
+          path: prefetch
+          retention-days: 1
+          compression-level: 0
 
   make-scenes:
     needs: plan
+    if: needs.plan.outputs.count != '0'
     name: make-scenes ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeout) }}
@@ -94,11 +115,20 @@ jobs:
       SKIP_REJECTED: ${{ matrix.auto && '--skip-rejected' || '' }}
       DIAR_COMPARE: ${{ matrix.auto && matrix.part == 1 && '3' || '' }}  # automatic runs: runner 1 also runs pyannote's slower default on 3 videos, to check the faster step
       BGUTIL_HOME: /home/runner/bgutil-ytdlp-pot-provider/server
+      PREFETCH_DIR: prefetch
       SEPARATOR_MODELS: /home/runner/.cache/audio-separator
       HF_HUB_DISABLE_PROGRESS_BARS: "1"
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v5
+
+      # The audio the plan job downloaded (a video missing here is downloaded by the runner itself).
+      - name: Audio from the plan job
+        uses: actions/download-artifact@v5
+        continue-on-error: true
+        with:
+          name: audio
+          path: prefetch
 
       - uses: actions/setup-python@v6
         with:

@@ -8,6 +8,7 @@ upload. Videos that give no scene are remembered as rejected. A summary with a p
 goes to the run's summary page. PLAN.md section 8.
 """
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -28,7 +29,11 @@ LEAK_MAX = 2              # more words than this heard in a background track = v
 MIN_WORDS = 40            # fewer words in the whole clip, or fewer than MIN_TALK words a second: not a conversation
 MIN_TALK = 0.5            # (checked before the slow speaker step, so action clips and songs cost less)
 COMPARE_LEFT = int(os.environ.get('DIAR_COMPARE') or 0)  # videos on which to also run pyannote's default 1 s step
-ROFORMER_TRIES = 1        # BS-RoFormer takes about 6 min per window on 2 cores: at most this many per video
+ROFORMER_TRIES = 0        # BS-RoFormer: off. On 3 videos it never fixed a leak (31 → 49 words, 4 → 33) and took 20-30 min each
+PREFETCH = Path(os.environ.get('PREFETCH_DIR') or 'prefetch')  # the plan job's downloads: prefetch/<id>/
+PREFETCH_GAP = 3          # seconds between videos when the plan job downloads: one address, slowly, kinder to the cookies
+PREFETCH_MINUTES = 30     # the plan job stops downloading after this long
+PREFETCH_BLOCKS = 3       # ... or after this many blocked videos in a row (expired cookies)
 
 
 def log(*a):
@@ -102,14 +107,21 @@ def process(vid, chain, work, rep):
         t['start'] = time.time()
 
     out = rep['lines']
-    info, method = chain.info(vid)
+    pre = fetch.prefetched(PREFETCH, vid)
+    if pre:
+        info, label, src = pre
+        label += ', downloaded by the plan job'
+    else:
+        info, method = chain.info(vid)
+        label = method['label']
     title, channel = info.get('title') or vid, info.get('channel') or info.get('uploader') or ''
     rep['title'] = title
-    out.append(f"- {channel} · {(info.get('duration') or 0) / 60:.1f} min · details via {method['label']}")
+    out.append(f"- {channel} · {(info.get('duration') or 0) / 60:.1f} min · details via {label}")
     why = fetch.usable(info, MAX_MANUAL_SECONDS)
     if why:
         raise Reject(why)
-    src = chain.audio(info, method, work)
+    if not pre:
+        src = chain.audio(info, method, work)
     wav = audio.to_wav(src, work / 'source.wav')
     duration = audio.duration(wav)
     lap('download')
@@ -313,10 +325,71 @@ def add(urls, budget, skip_rejected=False):
     return 1 if report.crashed else 0
 
 
+def prefetch(jobs, lines):
+    """Downloads every job's audio into PREFETCH/<id>/, from this one job, one video at a time. The runners then never
+    touch YouTube: four runners using the same cookies from four addresses at once got them revoked within hours.
+    Keeps in each job only the videos that downloaded; unusable videos are rejected. Returns how many downloaded."""
+    import upload
+
+    chain = fetch.Chain(upload.status(), ignore_rest=True, log=log)
+    end_by = time.time() + PREFETCH_MINUTES * 60
+    got, rejected, blocked, streak, stopped = 0, [], [], 0, ''
+    for job in jobs:
+        kept = []
+        for u in fetch.split_urls(job['ids']):
+            vid = fetch.video_id(u)
+            if not vid:
+                lines.append(f'- not a YouTube video link: {code(u)}')
+                continue
+            if stopped:
+                break
+            if time.time() > end_by:
+                stopped = f'out of time after {PREFETCH_MINUTES} min'
+                break
+            d = PREFETCH / vid
+            d.mkdir(parents=True, exist_ok=True)
+            try:
+                info, m = chain.info(vid)
+                why = fetch.usable(info, MAX_MANUAL_SECONDS)
+                if why:
+                    raise fetch.VideoError(why)
+                chain.audio(info, m, d)
+                (d / 'method.txt').write_text(m['label'], encoding='utf-8')
+                kept.append(vid)
+                got += 1
+                streak = 0
+                log(f'  {vid}: downloaded ({m["label"]})')
+            except fetch.VideoError as e:
+                shutil.rmtree(d, ignore_errors=True)
+                rejected.append(f'{vid} ({str(e)[:80]})')
+                upload.reject(vid, str(e))
+            except fetch.Blocked as e:
+                shutil.rmtree(d, ignore_errors=True)
+                blocked.append(vid)
+                streak += 1
+                log(f'  {vid}: blocked: {str(e)[:200]}')
+                if streak >= PREFETCH_BLOCKS:
+                    stopped = f'{streak} videos in a row were blocked'
+            time.sleep(PREFETCH_GAP)
+        job['ids'] = ' '.join(kept)
+    jobs[:] = [j for j in jobs if j['ids']]
+    lines.append(f'\n**Downloaded {got}** here (one address, one at a time)' + (f'; stopped: {stopped}' if stopped else '') + '.')
+    if rejected:
+        lines.append('- rejected: ' + ' · '.join(rejected))
+    if blocked:
+        lines.append(f'- blocked: {len(blocked)} (left for a later run)')
+    if chain.cookies_dead:
+        lines.append('\n' + COOKIES_DEAD_NOTE)
+    try:
+        upload.save_status(list(chain.rows.values()))
+    except Exception as e:  # noqa: BLE001
+        log(f'could not save the download chain state: {e}')
+    return got
+
+
 def plan(urls, runners, minutes):
     """The workflow's job list. Pasted URLs: one job. Otherwise find clips automatically and share them out
     between `runners` jobs of `minutes` each. Writes 'matrix' and 'timeout' to GITHUB_OUTPUT (or prints them)."""
-    import json
 
     import find
     import upload
@@ -350,7 +423,8 @@ def plan(urls, runners, minutes):
             lines.append(f'\n**Runner {i + 1}:** ' + ' · '.join(f"[{(e.get('title') or e['id'])[:60].replace('[', '(').replace(']', ')')}](https://www.youtube.com/watch?v={e['id']})" for e in p))
         if not jobs:
             raise SystemExit('No new clips found: add searches or channels to factory/sources.json.')
-    out = {'matrix': json.dumps({'include': jobs}), 'timeout': str(timeout)}
+    got = prefetch(jobs, lines)
+    out = {'matrix': json.dumps({'include': jobs}), 'timeout': str(timeout), 'count': str(got)}
     path = os.environ.get('GITHUB_OUTPUT')
     if path:
         with open(path, 'a', encoding='utf-8') as f:
@@ -362,6 +436,9 @@ def plan(urls, runners, minutes):
             f.write('## Plan\n\n' + '\n'.join(lines) + '\n')
     log('\n'.join(lines))
     log(json.dumps(out, indent=1))
+    if not got:
+        print('::error::No video could be downloaded, so no runner was started. See the summary.')
+        return 1
     return 0
 
 

@@ -195,6 +195,20 @@ class Chain:
         return files[0]
 
 
+def prefetched(root, vid):
+    """(details, method label, audio file) of a video the plan job already downloaded into root/<id>/, or None."""
+    d = Path(root) / vid
+    try:
+        info = json.loads((d / 'info.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    files = [p for p in d.glob('source.*') if p.suffix not in ('.part', '.json', '.ytdl')]
+    if not files:
+        return None
+    m = d / 'method.txt'
+    return info, (m.read_text(encoding='utf-8').strip() if m.exists() else 'yt-dlp'), files[0]
+
+
 def usable(info, max_seconds):
     """None when the video can become scenes, otherwise why not."""
     d = info.get('duration') or 0

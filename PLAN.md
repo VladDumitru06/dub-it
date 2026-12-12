@@ -341,11 +341,15 @@ on:
   # phase 3: schedule: [{ cron: … }] → the same, automatic
 concurrency: factory   # one run at a time; its runners work in parallel
 jobs:
-  plan:          # light, no models: check secrets → unit tests → redo-ai → factory.py plan
+  plan:          # light, no models: check secrets → unit tests → bgutil script → redo-ai → factory.py plan
                  # pasted links → one job; empty → find clips (factory/find.py) and deal them out
-                 # outputs: matrix ({part, ids, budget, auto} per runner) and timeout (minutes + 35)
+                 # then DOWNLOADS every job's audio itself (prefetch): one address, one video at a time, 3 s apart,
+                 # at most 30 min; stops after 3 blocked videos in a row; jobs keep only what downloaded
+                 # → artifact "audio" (prefetch/<id>/{info.json, source.*, method.txt}, kept 1 day)
+                 # nothing downloaded → the job fails with the cookie warning and no runner starts
+                 # outputs: matrix ({part, ids, budget, auto} per runner), timeout (minutes + 35), count
   make-scenes:   # one per matrix entry, in parallel, fail-fast off
-    steps: checkout → setup-python 3.12 → setup-uv → setup-deno → apt ffmpeg → bgutil script (pinned tag)
+    steps: checkout → the "audio" artifact → setup-python 3.12 → setup-uv → setup-deno → apt ffmpeg → bgutil script (pinned tag)
            → restore the newest model cache → uv pip install --system --torch-backend=cpu -r factory/requirements.txt
            → python factory/factory.py add "$IDS" --budget <minutes>m [--skip-rejected]
            → save a new model cache only if model files changed (key: run id + runner number)
@@ -353,6 +357,7 @@ jobs:
 
 **Finding clips automatically** (`factory/find.py`, `factory/sources.json`):
 - Listing and searching YouTube work from GitHub's servers **without cookies**, so finding never uses the cookie account; only the downloads do.
+- **Downloads happen in the plan job only.** With 4 runners downloading at once, the same cookies were used from 4 GitHub addresses in parallel, and YouTube revoked them within hours (twice: about a day, then about 12 hours). Now the cookies are used from one address, slowly, and the runners never talk to YouTube (a runner still downloads a video itself if its file is missing).
 - Sources: a random stretch of 250 uploads among the newest 6,000 on Movieclips, plus 14 random searches out of about 45 (movie scenes by situation, Pixar/DreamWorks/Disney, sitcoms and TV dramas), 30 results each. Search results must say "scene" or "clip" in the title.
 - Dropped: titles that aren't a scene (trailer, review, reaction, explained, compilation, interview (not "job interview"), bloopers, top 10, songs, dance, music…), clips outside 75–330 s, videos already made or rejected.
 - Sources take turns when picking, so one channel doesn't fill a batch. Each runner gets about `minutes / 7 + 3` clips; ones it has no time for are simply picked again another day.
@@ -365,7 +370,9 @@ Secrets:
 
 Budget (measured 2026-12-11 on a private repo's 2-core runner, a 2.3-minute clip):
 - download 10 s · voice removal (htdemucs) 113 s · WhisperX words 142 s (first run includes the model download) · pyannote 173 s · leak tests 28 s · encode + upload 10 s → **about 8 minutes per 2–3 minute clip**, plus about 2 minutes of setup per run.
-- So a 45-minute run does about 5 clips. pyannote is the slowest step: run it on the clip's speech parts only if this gets tight.
+- Longer clips scale with length: a 4.8-minute Succession clip took htdemucs 223 s, WhisperX 204 s, pyannote 459 s.
+- pyannote is the slowest step: it computes a voice embedding for every 10 s window and local speaker, windows 1 s apart by default. **The factory sets them 2 s apart** (`DIAR_STEP`), about half the time; runner 1 of each automatic run also runs the 1 s default on 3 videos and logs how many words get the same speaker.
+- Clips with little talk (under 40 words, or under 0.5 words a second) are dropped right after WhisperX, before pyannote.
 - A private repo gets 2,000 free minutes a month. If that's too tight, make the repo public (unlimited minutes, 4 cores; no secrets are in the code).
 
 ### Download chain (`factory/fetch.py`)
@@ -395,7 +402,7 @@ Each method is tried in turn. A method that fails rests (stored via `/api/factor
 3. **Download the audio only** through the chain. The video stays on YouTube.
 4. **Remove the voices** (`separate.py`):
    - Demucs `htdemucs --two-stems vocals` → `dialogue.wav` + `background.wav`. It's fast on a CPU.
-   - If the leak check (step 7) fails: `audio-separator` with BS-RoFormer (`model_bs_roformer_ep_317_sdr_12.9755.ckpt`), which is slower but cleaner. **At most once per video**: it takes about 6 minutes per window on 2 cores, and running it on every leaking window cost Shrek 2 25 minutes.
+   - If the leak check (step 7) fails: `audio-separator` with BS-RoFormer (`model_bs_roformer_ep_317_sdr_12.9755.ckpt`), which is slower but cleaner. **Now off** (`ROFORMER_TRIES = 0`): on 3 videos it never got a leaking window under the limit (Succession 31 → 49 words, Seinfeld 4 → 33) and cost 20–30 minutes a video. A leaking window is simply dropped; the next best window is tried.
    - Keep the separator pluggable; dedicated film dialogue/music/effects models are improving and may be worth swapping in.
 5. **Who says what** (`transcribe.py`):
    - WhisperX on `dialogue.wav` with `large-v3-turbo`, int8 on CPU, gives word timings.

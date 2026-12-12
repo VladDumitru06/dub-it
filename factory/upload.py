@@ -45,6 +45,27 @@ def known(ids):
     return _call('POST', '/api/factory/known', json={'ids': ids})
 
 
+def redo_ai(limit=2):
+    """Scenes saved while the AI was busy get their names and translation: {fixed, still, left}."""
+    return _call('POST', '/api/factory/redo-ai', json={'limit': limit}, timeout=150, tries=1)
+
+
+def redo_all_ai(log=print, rounds=8):
+    """Calls redo_ai until nothing is left or a round fixes nothing. Never raises."""
+    fixed = 0
+    for _ in range(rounds):
+        try:
+            r = redo_ai()
+        except Exception as e:  # noqa: BLE001
+            log(f'  redo-ai: {e}')
+            break
+        fixed += len(r.get('fixed', []))
+        if not r.get('fixed') or not r.get('left'):
+            log(f"  redo-ai: {fixed} fixed, {r.get('left', '?')} still waiting for the AI")
+            return fixed, r.get('left')
+    return fixed, None
+
+
 def reject(video_id, reason):
     return _call('POST', '/api/factory/reject', json={'videoId': video_id, 'reason': reason[:300]})
 

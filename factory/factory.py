@@ -195,7 +195,8 @@ def process(vid, chain, work, rep):
         out.append(f"- ✅ **[{res.get('title')}]({SITE}/dev.html?scene={res['id']})** · {w['a']:.1f}–{w['b']:.1f} s ({w['b'] - w['a']:.0f} s) · "
                    f"{res.get('n')} roles of {res.get('speakers')} ({names}) · leak {w['leak']} ({w['sep']}) · "
                    f"overlap {w.get('overlap', 0):.0%} · conf {w.get('conf', 0):.2f} · voices mix {w.get('mix', '–')} same {w.get('same', '–')} · "
-                   f"RO {'yes' if res.get('ro') else 'no'} · {kb} KB")
+                   f"RO {'yes' if res.get('ro') else 'no'} · {kb} KB" +
+                   (' · ⏳ AI busy: names and Romanian come later' if res.get('status') == 'ai' else ''))
         log(f"  scene {res['id']}: {res.get('title')}")
     lap('encode + upload')
     del t['start']
@@ -257,6 +258,9 @@ def add(urls, budget, skip_rejected=False):
         report.video(vid, rep['title'], out)
     if chain.cookies_dead:
         report.notes.append(COOKIES_DEAD_NOTE)
+    fixed, left = upload.redo_all_ai(log)
+    if fixed or left:
+        report.notes.append(f'AI: {fixed} waiting scene(s) named and translated now; {left if left is not None else "?"} still waiting.')
     try:
         upload.save_status(list(chain.rows.values()))
     except Exception as e:  # noqa: BLE001
@@ -274,6 +278,9 @@ def plan(urls, runners, minutes):
     import upload
 
     lines = []
+    fixed, left = upload.redo_all_ai(log)
+    if fixed or left:
+        lines.append(f'AI: {fixed} waiting scene(s) named and translated now; {left if left is not None else "?"} still waiting.')
     if urls.strip():
         jobs = [{'part': 1, 'ids': urls.strip(), 'budget': 45, 'auto': False}]
         timeout = 75

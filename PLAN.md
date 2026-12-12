@@ -459,6 +459,7 @@ Each phase ends with tests passing (`node test/api-test.mjs`), a push to `main` 
   - **🎲 Scenă la întâmplare** (on the page with no id, and under each scene): a random ready scene for 2–6 players, skipping the ones opened on this phone.
   - **Cine joacă**: "N jucători" picks N random roles, as the game will (`castRoles` in scene-player.js), and each character can be switched by hand. The played characters go quiet and every other character keeps their original voice: 5 characters with 2 players gives 3 original voices. "Doar fundalul" silences everyone, which is how to listen for voice leaks.
 - **Done when** 10 scenes made from pasted URLs play in sync on Android Chrome and iOS Safari, and the background tracks have no audible voices.
+- **Status (2026-12-12):** everything is built and live, and the factory finds and makes scenes on its own (4 runners in parallel). 14 scenes are `ready` for 2–3 players (more were made and turned off by stricter checks). Sync measured muted on desktop Chrome: drift −1/−2 ms, no resyncs. Left: the phone checks (Samsung A56, iOS Safari) and more scenes, which wait on new `YT_COOKIES` (they expired twice; downloads now come from one address only, to make them last).
 
 ### Phase 2: game core
 - Rooms (port from Impostor), lobby + QR + rejoin, casting, watch, record (section 6), waiting, premiere on phones.

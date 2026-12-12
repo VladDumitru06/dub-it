@@ -23,7 +23,8 @@ MAX_OVERLAP = 0.10  # share of the speech time with two people talking at once
 MIN_CONF = 0.6      # average word confidence
 MAX_SCENES = 5      # per video
 SPLIT_GAP = 0.25    # a new speaker this soon after a line that doesn't end a sentence = wrong speaker labels
-CONTINUE_GAP = 2.0  # …or a new speaker whose line starts in lowercase this soon after (the sentence goes on)
+CONTINUE_GAP = 4.0  # …or a new speaker whose line starts in lowercase this soon after (the sentence goes on;
+                    # Friends: "What did you get her? A" | 2.5 s | "pen." — the "A" was timed too early)
 MIXED_SIM = 0.25    # two sentences of one line whose voices are less alike than this = two people in one line
 SAME_SIM = 0.55     # two roles whose voices are more alike than this = one person split in two (Shrek 2's Donkey
                     # came out as two speakers at 0.57)

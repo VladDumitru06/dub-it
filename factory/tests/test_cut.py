@@ -115,7 +115,8 @@ class Find(unittest.TestCase):
     def test_a_sentence_carried_on_by_another_speaker(self):
         f = cut.mid_sentence_changes
         self.assertEqual(f([L('A', 0, 1, text='We offer only happiness'), L('B', 2.0, 3, text='and good greetings.')]), 1)
-        self.assertEqual(f([L('A', 0, 1, text='We offer only happiness'), L('B', 3.5, 4, text='and good greetings.')]), 0,
+        self.assertEqual(f([L('A', 0, 1, text='What did you get her? A'), L('B', 3.5, 4, text='pen.')]), 1)
+        self.assertEqual(f([L('A', 0, 1, text='We offer only happiness'), L('B', 5.5, 6, text='and good greetings.')]), 0,
                          'a long pause: a new turn')
         self.assertEqual(f([L('A', 0, 1, text='So I said'), L('B', 1.6, 3, text='What did you say?')]), 0,
                          'a new sentence: fine')

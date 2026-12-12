@@ -49,6 +49,7 @@ class Report:
 
     def __init__(self):
         self.parts = []
+        self.notes = []  # warnings shown above the videos
         self.made = 0
         self.crashed = 0
 
@@ -57,12 +58,17 @@ class Report:
         self.parts.append(head + '\n\n' + '\n'.join(lines) + '\n')
 
     def write(self):
-        text = f'## Make scenes: {self.made} new scene(s)\n\n' + '\n'.join(self.parts)
+        text = f'## Make scenes: {self.made} new scene(s)\n\n' + ''.join(n + '\n\n' for n in self.notes) + '\n'.join(self.parts)
         log('\n' + text)
         path = os.environ.get('GITHUB_STEP_SUMMARY')
         if path:
             with open(path, 'a', encoding='utf-8') as f:
                 f.write(text + '\n')
+
+
+COOKIES_DEAD_NOTE = ('> [!WARNING]\n> **YT_COOKIES has expired** (YouTube rotated the cookies). Export new ones from the spare '
+                     'Google account: open a private window, sign in to YouTube, export cookies.txt, close the private '
+                     'window, then replace the YT_COOKIES secret.')
 
 
 class Reject(Exception):
@@ -245,6 +251,8 @@ def add(urls, budget):
         finally:
             shutil.rmtree(work, ignore_errors=True)
         report.video(vid, rep['title'], out)
+    if chain.cookies_dead:
+        report.notes.append(COOKIES_DEAD_NOTE)
     try:
         upload.save_status(list(chain.rows.values()))
     except Exception as e:  # noqa: BLE001

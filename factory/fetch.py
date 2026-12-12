@@ -22,6 +22,10 @@ VIDEO_GONE = re.compile(r"video unavailable|private video|has been removed|membe
                         r"confirm your age|age.?restricted|inappropriate for some users|not available in your country|"
                         r"copyright|premieres in|live event will begin|this video is not available", re.I)
 
+# yt-dlp's warning when YouTube has rotated the cookies (they were used in a browser that is still open, or
+# Google signed the session out): the secret must be exported again.
+COOKIES_DEAD = re.compile(r"cookies are no longer valid|likely been rotated|cookies.*(expired|invalid)", re.I)
+
 ID_RE = re.compile(r'^[\w-]{11}$')
 URL_RES = [
     re.compile(r'(?:youtube\.com|youtube-nocookie\.com)/(?:watch\?(?:.*&)?v=|embed/|shorts/|live/|v/)([\w-]{11})'),
@@ -100,12 +104,14 @@ def methods():
     """The download chain, in order. A method with cookies only exists when the secret is set."""
     out = [{'name': 'dl:pot', 'label': 'yt-dlp + token plugin', 'args': lambda: []}]
     if os.environ.get('YT_COOKIES', '').strip():
-        out.append({'name': 'dl:cookies', 'label': 'yt-dlp + token plugin + cookies', 'args': lambda: ['--cookies', _cookies_file()]})
+        out.append({'name': 'dl:cookies', 'label': 'yt-dlp + token plugin + cookies', 'cookies': True,
+                    'args': lambda: ['--cookies', _cookies_file()]})
     return out
 
 
 def _ytdlp(args, timeout=300):
-    base = ['yt-dlp', '--no-playlist', '--no-progress', '--no-warnings', '--retries', '3', '--socket-timeout', '30',
+    # Warnings stay on: "cookies are no longer valid" is only a warning, and it is the reason for the block.
+    base = ['yt-dlp', '--no-playlist', '--no-progress', '--retries', '3', '--socket-timeout', '30',
             '--extractor-args', f'youtubepot-bgutilscript:server_home={BGUTIL_HOME}']
     return subprocess.run(base + args, capture_output=True, text=True, timeout=timeout)
 
@@ -118,6 +124,7 @@ class Chain:
         self.ignore_rest = ignore_rest
         self.rows = {}
         self.log = log
+        self.cookies_dead = False  # yt-dlp said the YT_COOKIES were rotated or expired
 
     def _resting(self, name):
         until = (self.state.get(name) or {}).get('until') or 0
@@ -133,6 +140,10 @@ class Chain:
         self.rows[name] = row
         self.state[name] = {'until': row['until']}
 
+    def _check_cookies(self, m, stderr):
+        if m.get('cookies') and COOKIES_DEAD.search(stderr or ''):
+            self.cookies_dead = True
+
     def info(self, vid):
         """The video's details (yt-dlp -J) and the method that got them."""
         tried = []
@@ -146,6 +157,8 @@ class Chain:
                 return json.loads(r.stdout), m
             kind, err = classify(r.stderr), first_error(r.stderr)
             self.log(f"  {m['name']}: {kind}: {err}")
+            self.log(tail(r.stderr))
+            self._check_cookies(m, r.stderr)
             if kind == 'video':
                 self._note(m['name'], True)  # the method works; the video doesn't
                 raise VideoError(err)
@@ -168,6 +181,7 @@ class Chain:
             kind, err = classify(r.stderr), first_error(r.stderr)
             self.log(f"  {m['name']} download ({'saved details' if k == 0 else 'link'}): {kind}: {err}")
             self.log(tail(r.stderr))
+            self._check_cookies(m, r.stderr)
             if kind == 'video':
                 raise VideoError(err)
             for p in out_dir.glob('source.*'):

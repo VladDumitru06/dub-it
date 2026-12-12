@@ -1,4 +1,7 @@
+import os
+import subprocess
 import unittest
+from unittest import mock
 
 import fetch
 
@@ -35,6 +38,35 @@ class Classify(unittest.TestCase):
         self.assertEqual(fetch.first_error('debug\nERROR: first\nERROR: second'), 'ERROR: first')
         self.assertEqual(fetch.first_error('ERROR:\n  HTTP Error 403: Forbidden\n'), 'ERROR: HTTP Error 403: Forbidden')
         self.assertEqual(fetch.tail('a\n\nb\nc', 2), '    | b\n    | c')
+
+
+ROTATED = ('WARNING: [youtube] The provided YouTube account cookies are no longer valid. They have likely been rotated in '
+           'the browser as a security measure. For tips on how to effectively export YouTube cookies, see ...\n'
+           "ERROR: [youtube] 8p0YBrmfLyA: Sign in to confirm you're not a bot. This helps protect our community.")
+BOT = "ERROR: [youtube] 8p0YBrmfLyA: Sign in to confirm you're not a bot. This helps protect our community."
+
+
+class ExpiredCookies(unittest.TestCase):
+    def run_chain(self, stderr_for):
+        def fake(args, timeout=300):
+            return subprocess.CompletedProcess(args, 1, '', stderr_for('--cookies' in args))
+        chain = fetch.Chain(ignore_rest=True, log=lambda *_: None)
+        with mock.patch.dict(os.environ, {'YT_COOKIES': '# Netscape HTTP Cookie File'}), \
+                mock.patch.object(fetch, '_ytdlp', fake), mock.patch.object(fetch, '_cookies_file', lambda: 'c.txt'):
+            with self.assertRaises(fetch.Blocked):
+                chain.info('8p0YBrmfLyA')
+        return chain
+
+    def test_rotated_cookies_are_noticed(self):
+        chain = self.run_chain(lambda cookies: ROTATED if cookies else BOT)
+        self.assertTrue(chain.cookies_dead)
+        self.assertEqual(fetch.classify(ROTATED), 'blocked')
+
+    def test_a_plain_bot_check_is_not_expired_cookies(self):
+        self.assertFalse(self.run_chain(lambda cookies: BOT).cookies_dead)
+
+    def test_only_the_cookie_method_counts(self):
+        self.assertFalse(self.run_chain(lambda cookies: BOT if cookies else ROTATED).cookies_dead)
 
 
 class Usable(unittest.TestCase):

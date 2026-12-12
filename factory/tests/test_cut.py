@@ -103,6 +103,15 @@ class Find(unittest.TestCase):
         self.assertEqual(cut.mid_sentence_changes([L('A', 0, 1, text='and then'), L('A', 1.05, 2, text='he left.')]), 0,
                          'same speaker: not a change')
 
+    def test_a_scene_starts_and_ends_with_whole_sentences(self):
+        lines = talk('AB', 20)
+        lines[0]['text'] = 'show did you have in mind?'
+        lines[10]['text'] = 'Well,'
+        good, why = cut.find(lines, turns_of(lines), 60)
+        self.assertIn('cut_off', why)
+        self.assertTrue(good)
+        self.assertTrue(all(w['i'] != 0 and w['j'] != 10 for w in good))
+
     def test_a_sentence_carried_on_by_another_speaker(self):
         f = cut.mid_sentence_changes
         self.assertEqual(f([L('A', 0, 1, text='We offer only happiness'), L('B', 2.0, 3, text='and good greetings.')]), 1)

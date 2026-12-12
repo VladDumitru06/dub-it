@@ -31,6 +31,7 @@ SAME_SIM = 0.55     # two roles whose voices are more alike than this = one pers
 # Why a window was turned down (the keys evaluate() returns), for the run summary.
 REASONS = {
     'unlabelled': 'words without a speaker',
+    'cut_off': 'starts or ends mid-sentence',
     'speakers': f'more than {MAX_SPEAKERS} speakers',
     'few_roles': f'fewer than {MIN_ROLES} roles (speakers with {ROLE_LINES}+ lines or {ROLE_SECONDS:g}+ s)',
     'many_roles': f'more than {MAX_ROLES} roles',
@@ -105,6 +106,8 @@ def evaluate(seg, turns, a, b, voices=None):
     length = b - a
     if any(l['spk'] is None for l in seg):
         return 'unlabelled', {}
+    if _goes_on(seg[0]['text']) or not SENTENCE_END.search(seg[-1]['text'].strip()):
+        return 'cut_off', {}  # "show did you have in mind?" … "Well,"
     roles, count = roles_of(seg)
     info = {'speakers': len(count), 'roles': len(roles), 'length': round(length, 2), 'lines': len(seg)}
     if len(count) > MAX_SPEAKERS:

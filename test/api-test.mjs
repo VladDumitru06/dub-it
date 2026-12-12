@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mockD1, mockR2, mockAI, mockFetch } from './mocks.mjs';
 import { handle, VERSION } from '../lib/api.js';
 import { parseRange, roleFlags } from '../lib/scenes.js';
-import { parseNames, parseNumbered, shortName, checkScene } from '../lib/factory-api.js';
+import { parseNames, parseNumbered, shortName, checkScene, voiceHints } from '../lib/factory-api.js';
 
 const net = mockFetch();
 globalThis.fetch = net.fetch; // the other AI services are fake too: no network
@@ -302,6 +302,23 @@ let sceneId;
   assert.equal(e.MEDIA.store.size, 0, 'nothing stored when the scene is refused');
   assert.equal(e.AI.calls, 0);
   assert.equal(checkScene(sceneJson({ lines: [{ s: 0, t0: 1, t1: 5, text: 'a' }, { s: 1, t0: 6, t1: 9.5, text: 'b' }] })).n, 2, 'one long line each is enough');
+}
+
+// ---- voice pitch: hints for the names, kept on the characters ----
+{
+  const e = newEnv();
+  const r = await postScene(e, sceneJson({ pitch: [118, 214.6, 170] }));
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const names = e.AI.prompts.find((p) => /re-dub movie scenes/.test(p.system));
+  assert.match(names.system, /Voice pitch/);
+  assert.match(names.user, /Voices:\nS1: low voice \(about 118 Hz, probably a man\)\nS2: high voice \(about 215 Hz, probably a woman or a child\)\nS3: medium voice \(about 170 Hz\)\n/);
+  const data = JSON.parse(e.DB._scenes.get(r.body.id).data);
+  assert.deepEqual(data.chars.map((c) => c.f0), [118, 215, 170]);
+  assert.deepEqual(checkScene(sceneJson({ pitch: [118, 'x', 9999] })).pitch, [118, null, null], 'odd values are dropped');
+  assert.equal(checkScene(sceneJson({ pitch: [118] })).pitch, null, 'one per speaker or none');
+  assert.equal(checkScene(sceneJson()).pitch, null);
+  assert.equal(voiceHints(null), '');
+  assert.equal(voiceHints([null, null]), '');
 }
 
 // ---- a Romanian scene is not translated ----

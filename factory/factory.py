@@ -195,7 +195,7 @@ def process(vid, chain, work, rep):
         if n <= LEAK_MAX:
             return True
         if tries['roformer'] >= ROFORMER_TRIES:
-            w['why'] = f'voices leak ({n} words: "{heard[:60]}"); BS-RoFormer already tried on this video'
+            w['why'] = f'voices leak ({n} words: "{heard[:60]}")' + ('; BS-RoFormer already tried on this video' if ROFORMER_TRIES else '')
             return False
         tries['roformer'] += 1
         log(f"  {w['a']:.1f}-{w['b']:.1f}: {n} words leak ({heard}); trying BS-RoFormer")
@@ -370,6 +370,10 @@ def prefetch(jobs, lines):
                 log(f'  {vid}: blocked: {str(e)[:200]}')
                 if streak >= PREFETCH_BLOCKS:
                     stopped = f'{streak} videos in a row were blocked'
+            except Exception as e:  # noqa: BLE001 — a timeout or our own bug: skip this video, keep going
+                shutil.rmtree(d, ignore_errors=True)
+                blocked.append(vid)
+                log(f'  {vid}: failed: {type(e).__name__}: {str(e)[:200]}')
             time.sleep(PREFETCH_GAP)
         job['ids'] = ' '.join(kept)
     jobs[:] = [j for j in jobs if j['ids']]

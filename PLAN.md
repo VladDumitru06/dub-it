@@ -299,6 +299,7 @@ sp.stop(); sp.resync(); sp.setOptions({...}); sp.destroy();
 | `POST /api/action` | room | see section 4 |
 | `PUT/GET /api/rec` | room | takes in R2 |
 | `GET/HEAD /api/media/<id>/(bg\|voice).m4a` | anyone with the id | scene tracks from R2, `cache-control: public, max-age=31536000, immutable`, supports `Range` (**done**) |
+| `GET /api/scenes/random?players=N&not=id,…` | anyone | `{id}` of a random `ready` scene with `n >= N`, closest to N first, skipping `not` when it can (`pickScene` in `lib/scenes.js`, the casting rule of section 4; the dev page's 🎲 button) (**done**) |
 | `GET /api/scenes/<id>` | anyone with the id | the scene for the dev page: `{id, videoId, start, end, n, lang, title, status, chars, lines, duration, checks, ai, …}` (**done**) |
 | `GET /api/ai` | anyone | AI chain status; `POST {test}` asks one provider (**done**) |
 | `GET /api/factory/needs` | factory | `{2: 12, 3: 30, …}`: scenes missing per player count (target 40 `ready` each for n = 2…8) |
@@ -448,6 +449,7 @@ Each phase ends with tests passing (`node test/api-test.mjs`), a push to `main` 
 - `factory.yml` with the `url` input. `fetch.py` (chain steps 1–2), `separate.py` (Demucs), `transcribe.py`, `cut.py` (windows + checks), `upload.py`.
 - Server: `scenes` table, `/api/factory/scene|known|reject|status`, `/api/media/...`, AI naming + translation (copy `lib/ai.js`).
 - `public/dev.html?scene=<id>`: plays a scene in original mode and in dub mode, with subtitles. It shows the drift between video and audio on screen.
+  - **🎲 Scenă la întâmplare** (on the page with no id, and under each scene): a random ready scene for 2–6 players, skipping the ones opened on this phone.
   - **Cine joacă**: "N jucători" picks N random roles, as the game will (`castRoles` in scene-player.js), and each character can be switched by hand. The played characters go quiet and every other character keeps their original voice: 5 characters with 2 players gives 3 original voices. "Doar fundalul" silences everyone, which is how to listen for voice leaks.
 - **Done when** 10 scenes made from pasted URLs play in sync on Android Chrome and iOS Safari, and the background tracks have no audible voices.
 

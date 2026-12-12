@@ -316,7 +316,7 @@ All `/api/factory/*` routes except `GET /api/factory/status` need `Authorization
 1. Validate: `source:'yt'`, an 11-character video id, 15–90 s, 1–200 lines with times inside the scene, speakers numbered 0… with no gaps (≤ 10), the server works out the roles itself and `n` must be 2–8; each audio part 1 KB–3 MB.
 2. Same video with an overlapping window already saved (and not `off`) → return that scene's id with `dup: true`. Scenes set to `off` don't count here or in `known`, so **"set it off, paste the link again"** re-makes a scene with the current factory.
 3. **Name the characters first, then translate**, both with `ask()`, under one 80 s deadline:
-   - Names (30 s): video title, channel, **the video description** (Movieclips descriptions name the characters; it starts at "CLIP DESCRIPTION" when there is one, links removed, never stored) and the speaker-labelled transcript in; JSON `{title: "Movie (Year): short scene name", names: [...]}` out, one distinct name per speaker, ≤ 16 characters. Fallback: "Character N" with `fallback: true`, and the video title. Without the description the AI guessed wrong (it called Mia "Jules" in Pulp Fiction).
+   - Names (30 s): video title, channel, **each speaker's voice pitch** (measured by the factory, `factory/pitch.py`: "S1: low voice (about 120 Hz, probably a man)"; kept as `chars[i].f0`), **the video description** (Movieclips descriptions name the characters; it starts at "CLIP DESCRIPTION" when there is one, links removed, never stored) and the speaker-labelled transcript in; JSON `{title: "Movie (Year): short scene name", names: [...]}` out, one distinct name per speaker, ≤ 16 characters. Fallback: "Character N" with `fallback: true`, and the video title. Without the description the AI guessed wrong (it called Mia "Jules" in Pulp Fiction).
    - Romanian (medium effort): numbered lines **with the speaker's name** (`1. [Mia] …`) and a short note about the clip in; the same numbers out; plain spoken Romanian about as long as the original, agreeing with the speaker's gender. Skipped when `lang` is `ro`; on failure the scene is saved without `ro`.
 4. Colours from a 10-colour palette.
 5. Write `scenes/<id>/bg.m4a` and `voice.m4a` to R2, insert the row with `status = 'ready'`. If the names fell back or the translation failed, the status is `ai` instead (players never get it) and the video description is kept privately in `data.desc`, so `redo-ai` can finish the job later. The factory calls `redo-ai` when it plans a run and at the end of each runner.
@@ -394,7 +394,7 @@ Each method is tried in turn. A method that fails rests (stored via `/api/factor
 3. **Download the audio only** through the chain. The video stays on YouTube.
 4. **Remove the voices** (`separate.py`):
    - Demucs `htdemucs --two-stems vocals` → `dialogue.wav` + `background.wav`. It's fast on a CPU.
-   - If the leak check (step 7) fails: `audio-separator` with BS-RoFormer (`model_bs_roformer_ep_317_sdr_12.9755.ckpt`), which is slower but cleaner.
+   - If the leak check (step 7) fails: `audio-separator` with BS-RoFormer (`model_bs_roformer_ep_317_sdr_12.9755.ckpt`), which is slower but cleaner. **At most once per video**: it takes about 6 minutes per window on 2 cores, and running it on every leaking window cost Shrek 2 25 minutes.
    - Keep the separator pluggable; dedicated film dialogue/music/effects models are improving and may be worth swapping in.
 5. **Who says what** (`transcribe.py`):
    - WhisperX on `dialogue.wav` with `large-v3-turbo`, int8 on CPU, gives word timings.
@@ -403,10 +403,11 @@ Each method is tried in turn. A method that fails rests (stored via `/api/factor
 6. **Cut scenes** (`cut.py`): slide a window of 20–75 s that starts and ends in a pause (≥ 0.5 s without speech). A window is kept only if:
    - it has **2–8 roles** (speakers with ≥ 2 lines or ≥ 3 s of speech) and at most 10 speakers (small extras are fine: they keep their original voice),
    - no speaker has more than 70% of the lines,
-   - **the speaker never changes mid-sentence**: a new speaker less than 0.25 s after a line that doesn't end in `.?!…—` means diarization split one voice in two (seen on the first real clip: a monologue was cut into two "characters" mid-sentence),
+   - **whole sentences**: the first line doesn't start in lowercase and the last line ends a sentence (Frasier began with "show did you have in mind?" and ended on "Well,"),
+   - **the speaker never changes mid-sentence**: after a line that doesn't end in `.?!…—`, a new speaker less than 0.25 s later, **or one whose line carries on in lowercase within 4 s**, means diarization split one voice in two. Seen: a monologue cut into two "characters" (Fences); "…We offer only happiness | and good greetings." (Madagascar 2); "What did you get her? A | pen." (Friends, the "A" timed 2.5 s too early),
    - **voiceprints agree** (a speaker embedding from pyannote's own model for each sentence of each line):
      - "mixed": two sentences of one line whose voices are clearly different (cosine < 0.25) mean two people were merged into one speaker. Seen on Shrek 2's dinner, where "I just started eating. Harold! What's that supposed to mean? Dad," was a single "speaker".
-     - "same voice": two roles whose average voices are nearly identical (cosine > 0.85) mean one person was split in two.
+     - "same voice": two roles whose average voices are this alike (cosine > 0.55) mean one person was split in two. Shrek 2's Donkey came out as two speakers at 0.57.
      - Both values are stored in `checks` (`mix`, `same`) so the thresholds can be tuned on real scenes.
    - at least 35% of the window is speech.
 

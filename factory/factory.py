@@ -421,14 +421,28 @@ def plan(urls, runners, minutes):
             kn = upload.known(ids[k:k + 400])
             skip.update(kn.get('used', []))
             skip.update(kn.get('rejected', []))
-        picked = find.pick(found, skip, want)
+        cands = find.candidates(found, skip)
+        scores = {}
+        for k in range(0, min(len(cands), 600), 100):  # the AI rates the titles: very famous and funny
+            chunk = cands[k:k + 100]
+            try:
+                got = upload.rate([e.get('title') or '' for e in chunk])
+            except Exception as e:  # noqa: BLE001 — no rating: go by views only
+                log(f'  rating failed: {e}')
+                got = None
+            if got:
+                scores.update({e['id']: s for e, s in zip(chunk, got)})
+        good = find.apply_scores(cands, scores)
+        lines.append(f'{len(cands)} with {find.MIN_VIEWS:,}+ views (or views unknown); the AI rated {len(scores)} '
+                     f'and {sum(1 for s in scores.values() if s >= find.MIN_SCORE)} scored {find.MIN_SCORE}+ for "very famous and funny".')
+        picked = find.pick(good, skip, want)
         parts = find.split(picked, runners)
         jobs = [{'part': i + 1, 'ids': ' '.join(e['id'] for e in p), 'budget': minutes, 'auto': True} for i, p in enumerate(parts)]
         timeout = minutes + 35
         lines.append(f'Listed {len(ids)} videos ({len(skip)} already made or rejected); picked {len(picked)} for {len(jobs)} runner(s) of {minutes} min.')
         lines += ['- ' + n for n in notes]
         for i, p in enumerate(parts):
-            lines.append(f'\n**Runner {i + 1}:** ' + ' · '.join(f"[{(e.get('title') or e['id'])[:60].replace('[', '(').replace(']', ')')}](https://www.youtube.com/watch?v={e['id']})" for e in p))
+            lines.append(f'\n**Runner {i + 1}:** ' + ' · '.join(f"[{(e.get('title') or e['id'])[:60].replace('[', '(').replace(']', ')')}](https://www.youtube.com/watch?v={e['id']})" + (f" ({e['score']}/10)" if 'score' in e else '') for e in p))
         if not jobs:
             raise SystemExit('No new clips found: add searches or channels to factory/sources.json.')
     got = prefetch(jobs, lines)

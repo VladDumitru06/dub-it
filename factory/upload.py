@@ -45,6 +45,11 @@ def known(ids):
     return _call('POST', '/api/factory/known', json={'ids': ids})
 
 
+def rate(titles):
+    """The AI's 0-10 per title for 'very famous and funny dialogue scene', or None when it is busy."""
+    return _call('POST', '/api/factory/rate', json={'titles': titles}, timeout=90).get('scores')
+
+
 def redo_ai(limit=2):
     """Scenes saved while the AI was busy get their names and translation: {fixed, still, left}."""
     return _call('POST', '/api/factory/redo-ai', json={'limit': limit}, timeout=150, tries=1)

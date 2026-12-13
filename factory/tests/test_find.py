@@ -49,6 +49,27 @@ class Pick(unittest.TestCase):
         self.assertEqual(find.pick([], set(), 5), [])
 
 
+class FamousAndFunny(unittest.TestCase):
+    def test_few_views_are_dropped(self):
+        a, b, c = E('aaaaaaaaaaa'), E('bbbbbbbbbbb'), E('ccccccccccc')
+        a['views'], b['views'] = 5_000_000, 40_000
+        got = sorted(e['id'] for e in find.candidates([a, b, c], set()))
+        self.assertEqual(got, ['aaaaaaaaaaa', 'ccccccccccc'], 'views unknown: kept')
+
+    def test_scores_keep_the_funny_ones(self):
+        es = [E('aaaaaaaaaaa'), E('bbbbbbbbbbb'), E('ccccccccccc')]
+        kept = find.apply_scores(es, {'aaaaaaaaaaa': 9, 'bbbbbbbbbbb': 3})
+        self.assertEqual([e['id'] for e in kept], ['aaaaaaaaaaa', 'ccccccccccc'], 'not rated: kept')
+        self.assertEqual(kept[0]['score'], 9)
+
+    def test_best_first(self):
+        es = [E(f'v{k:010d}', src='s') for k in range(5)]
+        for k, e in enumerate(es):
+            e['score'], e['views'] = [7, 10, 8, 10, 9][k], [9e6, 2e6, 5e6, 3e6, 1e6][k]
+        got = [e['id'] for e in find.pick(es, set(), 3, rng=random.Random(3))]
+        self.assertEqual(got, ['v0000000003', 'v0000000001', 'v0000000004'], 'score first, then views')
+
+
 class Split(unittest.TestCase):
     def test_dealt_evenly(self):
         self.assertEqual(find.split(list(range(7)), 3), [[0, 3, 6], [1, 4], [2, 5]])
@@ -67,6 +88,7 @@ class Sources(unittest.TestCase):
         for ch in s['channels']:
             self.assertTrue(ch['url'].startswith('https://www.youtube.com/'))
         self.assertEqual(len(s['searches']), len(set(s['searches'])))
+        self.assertGreaterEqual(len(s['searches']), s['searches_per_run'])
 
 
 if __name__ == '__main__':

@@ -14,6 +14,8 @@ SOURCES = Path(__file__).resolve().parent / 'sources.json'
 MIN_SECONDS = 75    # shorter clips rarely hold a 20 s+ conversation
 MAX_SECONDS = 330   # longer ones take too long on a 2-core runner (about 3-4x their length)
 MINUTES_PER_VIDEO = 7
+MIN_VIEWS = 1_000_000  # "very famous": a clip seen by fewer people is dropped (when YouTube says how many)
+MIN_SCORE = 7          # the AI's 0-10 for "very famous and funny dialogue scene" (POST /api/factory/rate)
 
 # Not a scene from the film or show itself, or mostly music (music leaks into the voice track)
 BAD_TITLE = re.compile(
@@ -21,7 +23,7 @@ BAD_TITLE = re.compile(
     r"behind the scenes|featurette|(?<!job )\binterviews?\b|blooper|gag reel|\btop \d+|best of|every time|"
     r"analysis|breakdown|recap|#shorts?\b|\bshorts\b|podcast|soundtrack|music video|lyrics?\b|official video|"
     r"full movie|full episode|red carpet|\bpromo\b|first look|\bsongs?\b|\bsings?\b|singing|musical|\bdanc|"
-    r"\bmusic\b|\branked\b|parody|opening credits|end credits|\bmontage\b|livestream",
+    r"\bmusic\b|\branked\b|parody|opening credits|end credits|\bmontage\b|livestream|\bmoments\b|funniest scenes",
     re.I)
 SCENE_WORD = re.compile(r"\bscenes?\b|\bclips?\b", re.I)
 
@@ -45,19 +47,41 @@ def usable_entry(e, skip):
     d = e.get('duration')
     if d is not None and not (MIN_SECONDS <= d <= MAX_SECONDS):
         return False
+    v = e.get('views')
+    if v is not None and v < MIN_VIEWS:
+        return False
     return title_ok(e.get('title'), e.get('need_scene_word', False))
 
 
-def pick(entries, skip, n, rng=random):
-    """Up to n videos, taking from each source in turn so one channel or search doesn't fill the batch."""
-    groups, seen = {}, set()
+def candidates(entries, skip):
+    """The usable entries, each video once."""
+    out, seen = [], set()
     for e in entries:
         if e.get('id') in seen or not usable_entry(e, skip):
             continue
         seen.add(e['id'])
+        out.append(e)
+    return out
+
+
+def apply_scores(entries, scores):
+    """Puts the AI's scores on the entries ({id: score}) and keeps those scoring MIN_SCORE or more. Entries the AI
+    didn't rate stay (its answer may have failed for that batch)."""
+    for e in entries:
+        if e['id'] in scores:
+            e['score'] = scores[e['id']]
+    return [e for e in entries if e.get('score', MIN_SCORE) >= MIN_SCORE]
+
+
+def pick(entries, skip, n, rng=random):
+    """Up to n videos, taking from each source in turn so one channel or search doesn't fill the batch; within a
+    source the best first (AI score, then views; ties at random)."""
+    groups = {}
+    for e in candidates(entries, skip):
         groups.setdefault(e.get('src', '?'), []).append(e)
     for g in groups.values():
         rng.shuffle(g)
+        g.sort(key=lambda e: (e.get('score', -1), e.get('views') or 0))  # best last: pop() takes it
     order = list(groups)
     rng.shuffle(order)
     out = []
@@ -90,24 +114,25 @@ def _flat(target, items=None, timeout=240):
 
 
 def _entries(raw, src, need_scene_word):
-    return [{'id': e.get('id'), 'title': e.get('title'), 'duration': e.get('duration'), 'src': src,
-             'need_scene_word': need_scene_word} for e in raw if e]
+    return [{'id': e.get('id'), 'title': e.get('title'), 'duration': e.get('duration'), 'views': e.get('view_count'),
+             'src': src, 'need_scene_word': need_scene_word} for e in raw if e]
 
 
-def gather(sources, rng=random, searches=14, log=print):
+def gather(sources, rng=random, searches=None, log=print):
     """Lists candidates from every channel (a random stretch of its uploads) and from a random set of searches."""
     found, notes = [], []
     for ch in sources.get('channels', []):
-        start = rng.randint(1, max(1, ch.get('depth', 1000)))
+        start = ch.get('start') or rng.randint(1, max(1, ch.get('depth', 1000)))  # 'start': a fixed list (popular)
         take = ch.get('take', 200)
         try:
             raw = _flat(ch['url'], f'{start}:{start + take - 1}')
             found += _entries(raw, ch['name'], False)
-            notes.append(f"{ch['name']} (uploads {start}–{start + take - 1}): {len(raw)}")
+            notes.append(f"{ch['name']} ({start}–{start + take - 1}): {len(raw)}")
         except Exception as e:  # noqa: BLE001 — one source failing doesn't stop the others
             notes.append(f"{ch['name']}: failed: {e}")
     queries = list(sources.get('searches', []))
     rng.shuffle(queries)
+    searches = searches or sources.get('searches_per_run', 14)
     per = sources.get('search_results', 30)
     for q in queries[:searches]:
         try:

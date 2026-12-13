@@ -341,11 +341,14 @@ on:
   # phase 3: schedule: [{ cron: … }] → the same, automatic
 concurrency: factory   # one run at a time; its runners work in parallel
 jobs:
-  plan:          # light, no models: check secrets → unit tests → bgutil script → redo-ai → factory.py plan
-                 # pasted links → one job; empty → find clips (factory/find.py) and deal them out
-                 # then DOWNLOADS every job's audio itself (prefetch): one address, one video at a time, 3 s apart,
-                 # at most 30 min; stops after 3 blocked videos in a row; jobs keep only what downloaded
-                 # → artifact "audio" (prefetch/<id>/{info.json, source.*, method.txt}, kept 1 day)
+  plan:          # light, no models: check secrets → unit tests → bgutil script → earlier runs' "audio" artifacts (gh,
+                 # actions: read) → redo-ai → factory.py plan
+                 # pasted links → one job; empty → videos earlier runs downloaded but didn't make come first,
+                 # then new clips found (factory/find.py); runners started only as many as the videos keep busy
+                 # then DOWNLOADS the runners' audio itself (prefetch): one address, one video at a time, 3 s apart,
+                 # at most 30 min; stops after 3 blocked videos in a row; jobs keep only what is ready;
+                 # while the cookies work, a second batch for later runs (up to 40 min in all)
+                 # → artifact "audio" (prefetch/<id>/{info.json, source.*, method.txt}, kept 3 days)
                  # nothing downloaded → the job fails with the cookie warning and no runner starts
                  # outputs: matrix ({part, ids, budget, auto} per runner), timeout (minutes + 35), count
   make-scenes:   # one per matrix entry, in parallel, fail-fast off
@@ -358,9 +361,12 @@ jobs:
 **Finding clips automatically** (`factory/find.py`, `factory/sources.json`):
 - Listing and searching YouTube work from GitHub's servers **without cookies**, so finding never uses the cookie account; only the downloads do.
 - **Downloads happen in the plan job only.** With 4 runners downloading at once, the same cookies were used from 4 GitHub addresses in parallel, and YouTube revoked them within hours (twice: about a day, then about 12 hours). Now the cookies are used from one address, slowly, and the runners never talk to YouTube (a runner still downloads a video itself if its file is missing).
-- Sources: a random stretch of 250 uploads among the newest 6,000 on Movieclips, plus 14 random searches out of about 45 (movie scenes by situation, Pixar/DreamWorks/Disney, sitcoms and TV dramas), 30 results each. Search results must say "scene" or "clip" in the title.
-- Dropped: titles that aren't a scene (trailer, review, reaction, explained, compilation, interview (not "job interview"), bloopers, top 10, songs, dance, music…), clips outside 75–330 s, videos already made or rejected.
-- Sources take turns when picking, so one channel doesn't fill a batch. Each runner gets about `minutes / 7 + 3` clips; ones it has no time for are simply picked again another day.
+- **The cookies last only about 2 hours of use** (2026-12-13: renewed 02:24 UTC, 67 downloads, dead by 04:40, with nothing else using them). So every download counts: audio downloaded but not made yet is kept 3 days (artifact "audio"), the next run makes it first without asking YouTube, and while the cookies work the plan job downloads a second batch for later runs.
+- **Goal: very famous, funny scenes** (Vlad, 2026-12-13). Sources: Movieclips' "Popular videos" playlist (its 200 most viewed uploads), a random stretch of 200 Movieclips uploads, and 20 random searches out of 95: famous sitcoms ("friends funny scene", "seinfeld funny scene", …) and comedy films ("movieclips anchorman scene", …), 30 results each. Search results must say "scene" or "clip" in the title.
+- Dropped: titles that aren't a scene (trailer, review, reaction, explained, compilation, "moments", "funniest scenes", interview (not "job interview"), bloopers, top 10, songs, dance, music…), clips outside 75–330 s, **clips under 1,000,000 views**, videos already made or rejected.
+- **The AI rates the titles** (`POST /api/factory/rate`, 100 a request): 0–10 for "an iconic funny dialogue scene from a famous comedy film or sitcom"; drama, action, songs and anything sexual score low. Only **7+** is made. If the AI is busy, views alone decide.
+- Picking: sources take turns, so one channel doesn't fill a batch; within a source the best go first (score, then views). Each runner gets about `minutes / 7 + 3` clips; the ones it has no time for wait in the kept audio for the next run.
+- pyannote runs with a 2 s step between windows (its default is 1 s). Run #12 compared both on 3 videos: 99%, 89% and 42% of words got the same speaker; the 1 s step took twice as long (about 7 min instead of 3.5 for a 3.5-minute clip).
 - One runner makes roughly one clip every 7–10 minutes. 4 runners × 100 minutes ≈ 50 clips ≈ 540 runner-minutes. A private repo gets 2,000 free minutes a month, so watch the usage page; a public repo would get unlimited minutes and 4-core runners.
 
 Secrets:
@@ -459,7 +465,7 @@ Each phase ends with tests passing (`node test/api-test.mjs`), a push to `main` 
   - **🎲 Scenă la întâmplare** (on the page with no id, and under each scene): a random ready scene for 2–6 players, skipping the ones opened on this phone.
   - **Cine joacă**: "N jucători" picks N random roles, as the game will (`castRoles` in scene-player.js), and each character can be switched by hand. The played characters go quiet and every other character keeps their original voice: 5 characters with 2 players gives 3 original voices. "Doar fundalul" silences everyone, which is how to listen for voice leaks.
 - **Done when** 10 scenes made from pasted URLs play in sync on Android Chrome and iOS Safari, and the background tracks have no audible voices.
-- **Status (2026-12-12):** everything is built and live, and the factory finds and makes scenes on its own (4 runners in parallel). 14 scenes are `ready` for 2–3 players (more were made and turned off by stricter checks). Sync measured muted on desktop Chrome: drift −1/−2 ms, no resyncs. Left: the phone checks (Samsung A56, iOS Safari) and more scenes, which wait on new `YT_COOKIES` (they expired twice; downloads now come from one address only, to make them last).
+- **Status (2026-12-13):** everything is built and live, and the factory finds and makes scenes on its own. 50 scenes are `ready` (38 for 2 players, 11 for 3, 1 for 4); run #12 alone made 36 in 2 h 12 min (390 runner-minutes, about 11 per scene). Sync measured muted on desktop Chrome: drift −1/−2 ms, no resyncs. Left: the phone checks (Samsung A56, iOS Safari) and more scenes. Each batch of new scenes needs fresh `YT_COOKIES`, since they last about 2 hours.
 
 ### Phase 2: game core
 - Rooms (port from Impostor), lobby + QR + rejoin, casting, watch, record (section 6), waiting, premiere on phones.

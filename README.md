@@ -19,7 +19,7 @@ Live: https://dub-it.pages.dev · Health check: https://dub-it.pages.dev/api/hea
   - D1 database `dub-it-db` (binding `DB`): rooms and the scene catalog.
   - R2 bucket `dub-it-media` (binding `MEDIA`): the scenes' tracks (`scenes/<id>/bg.m4a` and `voice.m4a`), plus players' recordings under `rec/`, which a lifecycle rule deletes after 1 day.
 - **Scene factory:** `factory/` (Python), run by GitHub Actions on GitHub's servers, never on a home PC. It works through these steps:
-  1. downloads the audio (yt-dlp with cookies), all of it in the first job, one video at a time from one address, then hands the files to the runners;
+  1. downloads the audio (yt-dlp with cookies), all of it in the first job, one video at a time from one address, then hands the files to the runners (audio not made yet is kept 3 days and made first by the next run, without YouTube);
   2. removes the voices (Demucs; a stretch where voices still leak through is dropped);
   3. works out who says what (WhisperX and pyannote);
   4. cuts 20–75 s scenes and checks them;
@@ -28,7 +28,7 @@ Live: https://dub-it.pages.dev · Health check: https://dub-it.pages.dev/api/hea
 ## Making scenes by hand
 
 GitHub → Actions → **Make scenes** → Run workflow:
-- **Leave the links empty** to let the factory find clips itself (`factory/sources.json`: Movieclips uploads and searches for movie and sitcom scenes). "runners" is how many machines work at once (default 4), and "minutes" is how long each one works (default 100). About 50 clips per default run.
+- **Leave the links empty** to let the factory find clips itself: **very famous, funny scenes** (`factory/sources.json`: Movieclips' most viewed uploads and searches for famous sitcoms and comedy films; clips under 1M views are dropped and the AI keeps only titles it rates 7+/10). "runners" is how many machines work at most (default 4), and "minutes" is how long each one works (default 100). About 50 clips per default run.
 - **Or paste one or more YouTube links**, separated by spaces. One machine makes those.
 
 Each clip takes about 7–10 minutes. The run's summary page lists every new scene with a link to `dev.html?scene=<id>`. A video that gives no scene is remembered as rejected, with the reason. Scenes saved while the AI was busy wait as `ai` and get their names and Romanian on the next run.

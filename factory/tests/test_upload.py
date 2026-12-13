@@ -2,7 +2,10 @@
 import unittest
 from unittest import mock
 
-import upload
+try:
+    import upload
+except ImportError:  # requests isn't installed where the plan job runs the tests (factory-test.yml installs it)
+    upload = None
 
 
 def answers(*rs):
@@ -17,6 +20,7 @@ def answers(*rs):
     return fake
 
 
+@unittest.skipIf(upload is None, 'requests is not installed')
 class RedoAll(unittest.TestCase):
     def run_with(self, rs, **kw):
         with mock.patch.object(upload, 'redo_ai', answers(*rs)), mock.patch.object(upload.time, 'sleep') as sleep:

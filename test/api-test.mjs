@@ -133,7 +133,7 @@ async function postScene(env, s, { key = KEY, bg = BG, voice = VOICE } = {}) {
   assert.equal((await call(env, 'GET', '/api/factory/scene', { headers: auth })).status, 404);
 }
 
-// ---- saving a scene: AI names, title and Romanian lines ----
+// ---- saving a scene: AI names and title (the lines are not translated) ----
 const env = newEnv();
 let sceneId;
 {
@@ -144,9 +144,10 @@ let sceneId;
   assert.equal(r.body.n, 2, 'two roles: the extra with one short line is not one');
   assert.equal(r.body.speakers, 3);
   assert.deepEqual(r.body.chars, ['Rick', 'Ilsa', 'Sam']);
-  assert.equal(r.body.ro, true);
-  assert.deepEqual(r.body.ai, { names: 'cloudflare', ro: 'cloudflare' });
-  assert.equal(env.AI.calls, 2, 'one call for the names, one for the translation');
+  assert.equal(r.body.ro, undefined);
+  assert.deepEqual(r.body.ai, { names: 'cloudflare' });
+  assert.equal(env.AI.calls, 1, 'one call, for the names; no translation');
+  assert.ok(!env.AI.prompts.some((p) => /Romanian/.test(p.system)), 'never asked to translate');
   const namesPrompt = env.AI.prompts.find((p) => /re-dub/.test(p.system)).user;
   assert.match(namesPrompt, /Video title: Casablanca/);
   assert.match(namesPrompt, /Channel: Movieclips/);
@@ -154,11 +155,6 @@ let sceneId;
   assert.match(namesPrompt, /Video description:\nCLIP DESCRIPTION:\nRick \(Humphrey Bogart\) sends Ilsa/, 'the description, from the part that names the characters');
   assert.doesNotMatch(namesPrompt, /movie clips:/, 'the boilerplate before it is left out');
   assert.doesNotMatch(namesPrompt, /https?:/, 'links are left out of the description');
-  const roCall = env.AI.prompts.findIndex((p) => /Romanian/.test(p.system));
-  assert.ok(roCall > env.AI.prompts.findIndex((p) => /re-dub/.test(p.system)), 'names first, then the translation');
-  const roPrompt = env.AI.prompts[roCall].user;
-  assert.match(roPrompt, /1\. \[Rick\] Here's looking at you, kid\.\n2\. \[Ilsa\] Rick, what about us\?/, 'each line says who speaks it');
-  assert.match(roPrompt, /About the clip:\n/);
 
   const row = env.DB._scenes.get(sceneId);
   assert.equal(row.status, 'ready');
@@ -172,7 +168,7 @@ let sceneId;
   assert.deepEqual(data.chars.map((c) => [c.name, c.role]), [['Rick', true], ['Ilsa', true], ['Sam', false]]);
   assert.deepEqual(data.chars.map((c) => c.color), ['#ff4d6d', '#ffd23f', '#3ee8d4']);
   assert.deepEqual(data.lines.map((l) => l.c), [0, 1, 0, 1, 2], 'lines sorted by time');
-  assert.deepEqual(data.lines[0], { c: 0, t0: 1.84, t1: 3.9, text: "Here's looking at you, kid.", gain: 0.21, ro: "RO Here's looking at you, kid." });
+  assert.deepEqual(data.lines[0], { c: 0, t0: 1.84, t1: 3.9, text: "Here's looking at you, kid.", gain: 0.21 });
   assert.equal(data.checks.separator, 'htdemucs');
 
   const bg = env.MEDIA.store.get(`scenes/${sceneId}/bg.m4a`);
@@ -408,19 +404,18 @@ let sceneId;
   assert.equal(r.status, 404, 'only ready scenes');
 }
 
-// ---- a Romanian scene is not translated ----
+// ---- a Romanian scene: the same, names only ----
 {
   const e = newEnv();
   const r = await postScene(e, sceneJson({ lang: 'ro' }));
   assert.equal(r.status, 200);
-  assert.equal(r.body.ro, true);
+  assert.equal(r.body.status, 'ready');
   assert.equal(e.AI.calls, 1, 'only the names');
   const data = JSON.parse(e.DB._scenes.get(r.body.id).data);
-  assert.equal(data.lines[0].ro, data.lines[0].text);
-  assert.equal(data.ai.ro, 'original');
+  assert.equal(data.lines[0].ro, undefined);
 }
 
-// ---- every AI service down: the scene is saved as 'ai' (waiting), with plain names and no translation ----
+// ---- every AI service down: the scene is saved as 'ai' (waiting), with plain names ----
 {
   const e = newEnv();
   e.AI.fail = true;
@@ -428,8 +423,7 @@ let sceneId;
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.status, 'ai');
   assert.deepEqual(r.body.chars, ['Character 1', 'Character 2', 'Character 3']);
-  assert.equal(r.body.ro, false);
-  assert.deepEqual(r.body.ai, { names: null, ro: null });
+  assert.deepEqual(r.body.ai, { names: null });
   const row = e.DB._scenes.get(r.body.id);
   assert.equal(row.status, 'ai', 'not shown to players yet');
   assert.equal(row.title, "Casablanca (1942) - Here's Looking at You Scene", 'the video title stands in');
@@ -463,31 +457,25 @@ let sceneId;
   const d2 = JSON.parse(fixedRow.data);
   assert.deepEqual(d2.chars.map((c) => c.name), ['Rick', 'Ilsa', 'Sam']);
   assert.ok(d2.chars.every((c) => !('fallback' in c)));
-  assert.ok(d2.lines.every((l) => l.ro && l.ro.startsWith('RO ')), 'translated');
+  assert.ok(d2.lines.every((l) => l.ro === undefined), 'not translated');
   assert.match(d2.desc, /Rick \(Humphrey Bogart\)/, 'the description stays (privately) for a later re-naming');
   assert.equal(d2.ai.names, 'cloudflare');
   assert.match(e.AI.prompts[before].user, /Video description:\nCLIP DESCRIPTION:/, 'the kept description is used');
-  assert.match(e.AI.prompts[before + 1].user, /\[Rick\]/, 'translated knowing who speaks');
+  assert.equal(e.AI.prompts.length, before + 1, 'one call: the names');
   x = await call(e, 'POST', '/api/factory/redo-ai', { headers: auth, body: {} });
   assert.deepEqual(x.body, { fixed: [], still: [], left: 0 });
 }
 
-// ---- names fine but the translation failed: only the translation is redone ----
+// ---- a scene saved earlier that only waited for its translation: ready at once, no AI ----
 {
   const e = newEnv();
-  e.AI.junkRo = true;
   const r = await postScene(e, sceneJson());
-  assert.equal(r.body.status, 'ai');
-  assert.deepEqual(r.body.chars, ['Rick', 'Ilsa', 'Sam']);
-  e.AI.junkRo = false;
-  e.DB._ai.clear();
+  e.DB._scenes.get(r.body.id).status = 'ai'; // as the scenes saved on 2026-12-13 while the translation failed
   const calls = e.AI.calls;
   const x = await call(e, 'POST', '/api/factory/redo-ai', { headers: auth, body: {} });
-  assert.deepEqual(x.body.fixed, [r.body.id]);
-  assert.equal(e.AI.calls, calls + 1, 'the names are not asked for again');
-  const d = JSON.parse(e.DB._scenes.get(r.body.id).data);
-  assert.deepEqual(d.chars.map((c) => c.name), ['Rick', 'Ilsa', 'Sam']);
-  assert.ok(d.lines.every((l) => l.ro));
+  assert.deepEqual(x.body, { fixed: [r.body.id], still: [], left: 0 });
+  assert.equal(e.AI.calls, calls, 'no AI call');
+  assert.equal(e.DB._scenes.get(r.body.id).status, 'ready');
 }
 {
   const e = newEnv();

@@ -133,24 +133,20 @@ export function fakeAnswer(system, user) {
     return user.split('\n').map((l) => /^(\d+)\. (.*)$/.exec(l)).filter(Boolean)
       .map(([, n, t]) => `${n}. ${/song|trailer/i.test(t) ? 1 : /friends|office/i.test(t) ? '9/10' : 5}`).join('\n');
   }
-  if (/into Romanian/.test(system)) {
-    return user.split('\n').filter((l) => /^\d+\. /.test(l)).map((l) => l.replace(/^(\d+)\. \[[^\]]+\] (.*)$/, '$1. RO $2')).join('\n');
-  }
   return 'ok';
 }
 
-// Stand-in for Workers AI. `fail` makes it throw, `junk` answers with something unusable (`junkRo`: only the
-// translation); `calls` counts requests.
+// Stand-in for Workers AI. `fail` makes it throw, `junk` answers with something unusable; `calls` counts requests.
 export function mockAI() {
   const ai = {
-    calls: 0, fail: false, junk: false, junkRo: false, prompts: [],
+    calls: 0, fail: false, junk: false, prompts: [],
     async run(model, input) {
       ai.calls++;
       if (ai.fail) throw new Error('AI down');
       const system = input.input[0].content;
       const user = input.input[1].content;
       ai.prompts.push({ system, user });
-      const text = ai.junk || (ai.junkRo && /into Romanian/.test(system)) ? 'I cannot help with that.' : fakeAnswer(system, user);
+      const text = ai.junk ? 'I cannot help with that.' : fakeAnswer(system, user);
       return { output: [{ type: 'message', content: [{ type: 'output_text', text }] }] };
     },
   };

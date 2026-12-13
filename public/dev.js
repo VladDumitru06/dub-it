@@ -124,6 +124,7 @@ function render(scene) {
     apply();
     if (sp && sp.playing && mode === 'dub') sp.resync();
   }
+  const hasRo = scene.lines.some((l) => l.ro && l.ro !== l.text); // scenes made before 2026-12-14 have Romanian lines
   const langBtns = ['orig', 'ro'].map((l) => h('button', { type: 'button', 'aria-pressed': String(l === lang), onclick: () => {
     lang = l;
     langBtns.forEach((b, k) => b.setAttribute('aria-pressed', String(['orig', 'ro'][k] === l)));
@@ -196,7 +197,7 @@ function render(scene) {
     h('div', { class: 'card stack' },
       h('div', { class: 'stack' }, h('span', null, 'Cine joacă (replicile lor tac, ceilalți au vocea originală)'), castBtns,
         h('div', { class: 'row' }, charBtns), castInfo),
-      h('div', { class: 'row' }, h('span', null, 'Subtitrare'), h('div', { class: 'seg' }, langBtns)),
+      hasRo ? h('div', { class: 'row' }, h('span', null, 'Subtitrare'), h('div', { class: 'seg' }, langBtns)) : null,
       h('label', { class: 'stack' },
         h('span', null, 'Corecție sunet: ', nudgeVal),
         nudgeIn,
@@ -207,7 +208,7 @@ function render(scene) {
     h('p', { class: 'muted small' },
       `Verificări: voci în fundal ${checks.leak ?? '?'} cuvinte (${checks.sep ?? '?'})${checks.heard ? ` „${checks.heard}”` : ''} · ` +
       `vorbit peste ${checks.overlap != null ? Math.round(checks.overlap * 100) + '%' : '?'} · încredere ${checks.conf ?? '?'} · ` +
-      `nume: ${scene.ai?.names ?? 'implicite'} · RO: ${scene.ai?.ro ?? 'lipsește'}`),
+      `nume: ${scene.ai?.names ?? 'implicite'}` + (scene.ai?.ro ? ` · RO: ${scene.ai.ro}` : '')),
   );
 
   function apply() {

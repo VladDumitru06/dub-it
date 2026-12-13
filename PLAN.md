@@ -4,7 +4,7 @@ This is the build guide for the game. Read it before starting any phase, and upd
 
 ## 1. The game in one paragraph
 
-Players open the site on their phones and join a room. The game picks a movie or YouTube scene with **at least as many speaking characters ("roles") as there are players** (2–8), and each player is given one character. Characters nobody plays keep their original voice. Everyone watches the original scene first. Then each player records their character's lines, line by line, in time with the video. While recording, a player can **listen back** to each take and to all their lines together, redo anything, and **submit** when happy. When everyone has submitted, the **premiere** plays the scene with the original voices removed and the players' recordings in their place.
+Players open the site on their phones and join a room. The game picks a movie or YouTube scene with **at least as many speaking characters ("roles") as there are players** (2–8), and each player is given one character **and a secret emotion** to read the lines in (Furie, Frică, Dragoste, …). Characters nobody plays keep their original voice. Everyone watches the original scene first. Then each player records their character's lines, line by line, in time with the video, acting out their emotion. While recording, a player can **listen back** to each take and to all their lines together, redo anything, and **submit** when happy. When everyone has submitted, the **premiere** plays the scene with the original voices removed and the players' recordings in their place. Then everyone **guesses the other players' emotions** (4 choices each): every right guess gives a point to the guesser and a point to the actor. Points add up over the rounds.
 
 ### Decisions already made (by Vlad, 2026-12-11)
 
@@ -17,6 +17,7 @@ Players open the site on their phones and join a room. The game picks a movie or
 | Characters vs players | **Roles ≥ players.** 2 players with a 5-character scene is fine; 5 players with 4 characters is not. Characters nobody plays keep their original voice (decided 2026-12-11) |
 | YouTube downloads | YouTube blocks GitHub's servers, so the factory downloads with **cookies from a spare Google account** (`YT_COOKIES`). Internet Archive films are the fallback (phase 3) |
 | Line language | The original text only. **No Romanian translation** (Vlad, 2026-12-14); scenes made before keep the `ro` lines they got |
+| Emotions and points | Each player gets a **secret emotion** to act their lines in, different from the other players' that round. After the premiere the others guess it from **4 choices** (the real one + 3 decoys). A right guess gives **1 point to the guesser and 1 point to the actor**, so the actor gets 1 per right guess (Vlad, 2026-12-14) |
 | Hub (vlads-games.pages.dev) | Add the card **only once the game is playable** |
 | Use | Non-commercial, just for fun with friends |
 
@@ -167,12 +168,16 @@ The schema lives in `lib/scenes.js` (`SCENES_SCHEMA`) and is applied once per is
 
 ```js
 {
-  phase: 'lobby' | 'casting' | 'watch' | 'record' | 'premiere',
+  phase: 'lobby' | 'casting' | 'watch' | 'record' | 'premiere' | 'guess' | 'reveal',
   round: 3, turn: 17,                    // turn guards against stale/double presses
   settings: { lang: 'orig' | 'ro', tv: true },
   players: [{ id, name, color, joined }],
   scene: { id, source, videoId, start, end, title, chars, lines },  // copied in at casting time
   cast: { [playerId]: charIndex },
+  emotions: { [playerId]: 'furie' },     // secret: each player sees only their own until the reveal
+  choices: { [playerId]: ['frica', 'furie', 'plictiseala', 'dragoste'] },  // the 4 options others pick from (shuffled once)
+  guesses: { [voterId]: { [actorId]: 'furie' } },  // hidden until the reveal
+  scores: { [playerId]: 12 },           // the room's running total
   watched: [playerId],                    // optional: who finished watching
   takes: { [playerId]: { [lineIndex]: true } },   // which takes are uploaded
   submitted: [playerId],
@@ -191,18 +196,21 @@ The schema lives in `lib/scenes.js` (`SCENES_SCHEMA`) and is applied once per is
    - The server picks a random `ready` scene where `n >= players`, **closest to the player count first** (n = players, then players + 1, …). It prefers scenes not in `played`, then scenes with fewer `plays`.
    - Players get roles at random. Roles left over and non-role characters keep their original voice (`voice.m4a`), with subtitles.
    - The host can choose "Another scene" (`reroll`) or "Shuffle roles" (`shuffle`).
-   - Each phone shows **"You are RICK"**, the character's line count, and the full cast list ("Ana → Rick, Mihai → Ilsa").
+   - Each player also gets a **secret emotion**, drawn at random from a fixed list of plain Romanian nouns (so there's no he/she agreement), all different within the round: Furie 😠, Tristețe 😢, Frică 😱, Bucurie 😄, Plictiseală 🥱, Dragoste 😍, Oboseală 😴, Entuziasm 🤩, Dezgust 🤢, Suspiciune 🤨, Mândrie 😤, Panică 😰, Surpriză 😲, Jenă 😳, Gelozie 😒, Confuzie 😕. "Shuffle roles" draws new emotions too.
+   - Each phone shows **"You are RICK"** and **"Read your lines with: FURIE 😠"** (only on that phone), the character's line count, and the full cast list ("Ana → Rick, Mihai → Ilsa"; never the emotions).
 4. **Watch:** everyone watches the original scene (YouTube **with** its own sound), with subtitles in each character's colour. Your own lines are bigger and marked. There's a "Watch again" button, and "I'm ready" moves you on.
 5. **Record:** see section 6. Each player goes at their own pace.
 6. **Waiting:** shows who has submitted. The host can "Start without X"; the missing lines stay silent, but their subtitles still show.
 7. **Premiere:** the scene plays with YouTube muted, the background track, and every take at its line time.
    - If the room has a TV screen: only the TV plays sound; phones show the subtitles and reaction buttons.
    - No TV: all phones start together at `premiereAt`. The server sets it to now + 3 s; each phone corrects for clock difference using the `Date` header of its last poll (keep a running median offset).
-   - Buttons: "Watch again", 😂 🔥 👏 reactions (shown floating on the TV), "Scene didn't work" (2 reports from different rooms set `status = 'broken'`), and "Next scene", which goes back to casting with the current player count.
+   - Buttons: "Watch again", 😂 🔥 👏 reactions (shown floating on the TV), and "Scene didn't work" (2 reports from different rooms set `status = 'broken'`).
+8. **Guess the emotions:** for every other player who submitted, each phone shows "Ce emoție a jucat Ana (Rick)?" with that player's 4 choices (the real one + 3 decoys, the same 4 for everyone). "Watch again" stays available. A player can change a guess until everyone has guessed or the host presses "Reveal" (`force` for guesses).
+9. **Reveal:** each player's real emotion, who guessed it, and the points: **+1 to every right guesser and +1 to the actor for each right guess**. Then the scoreboard (the room's running totals) and "Next scene", which goes back to casting with the current player count. Players who didn't submit have no emotion to guess and get no actor points.
 
 ### Actions (`POST /api/action {code, type, turn, …auth}`)
 
-`start`, `reroll`, `shuffle`, `watched`, `take` (recorded by `/api/rec`), `submit`, `unsubmit` (go back and redo), `force` (host: continue without missing players), `premiere`, `react`, `report`, `next`, `settings` (lang, tv), `kick`, `leave`, `lobby`.
+`start`, `reroll`, `shuffle`, `watched`, `take` (recorded by `/api/rec`), `submit`, `unsubmit` (go back and redo), `force` (host: continue without missing players, or reveal before everyone guessed), `premiere`, `react`, `report`, `guess` ({actor, emotion}), `reveal`, `next`, `settings` (lang, tv), `kick`, `leave`, `lobby`.
 
 ## 5. Sync engine (`public/scene-player.js`): the key piece
 
@@ -469,7 +477,7 @@ Each phase ends with tests passing (`node test/api-test.mjs`), a push to `main` 
 - **The free AI's daily limits** (2026-12-13): rating about 1,300 titles and naming about 40 scenes used up Workers AI's 10,000 neurons a day by 15:00 UTC; Pollinations allows 100 replies a day per address, OVH a few a minute. Added `GROQ_API_KEY` (free: 8,000 tokens a minute for gpt-oss-120b, about one scene a minute) and `GEMINI_API_KEY` (its free quota ran out within minutes). So: the factory remembers clips rated below 7 (as rejects) instead of rating them again, and **"Name waiting scenes"** (`factory-ai.yml`) runs every night at 00:20 UTC, after the limits reset: it names the scenes saved while the AI was at its limit, waiting out the per-minute limits, for at most 40 minutes.
 
 ### Phase 2: game core
-- Rooms (port from Impostor), lobby + QR + rejoin, casting, watch, record (section 6), waiting, premiere on phones.
+- Rooms (port from Impostor), lobby + QR + rejoin, casting (with secret emotions), watch, record (section 6), waiting, premiere on phones, guessing the emotions, reveal and scores.
 - Tests: full flow with 3 players, double presses, kicking someone mid-recording, rec upload permissions, the scene picker never repeating within a room.
 - **Done when** 3 phones can play a whole round, with listen-back and submit working.
 

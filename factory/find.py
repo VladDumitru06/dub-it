@@ -92,6 +92,19 @@ def pick(entries, skip, n, rng=random):
     return out
 
 
+def best_first(entries):
+    """Highest AI score first, then the most views."""
+    return sorted(entries, key=lambda e: (e.get('score', -1), e.get('views') or 0), reverse=True)
+
+
+def runners_for(videos, runners, minutes):
+    """How many runners the videos keep busy: no more than asked, none started for a handful of spares."""
+    if videos <= 0:
+        return 0
+    per = videos_per_runner(minutes) - 3  # without the spares
+    return max(1, min(runners, -(-videos // max(1, per))))
+
+
 def split(items, parts):
     """items dealt into `parts` lists of nearly equal size (empty lists dropped)."""
     out = [items[k::parts] for k in range(max(1, parts))]

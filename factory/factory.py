@@ -32,7 +32,8 @@ COMPARE_LEFT = int(os.environ.get('DIAR_COMPARE') or 0)  # videos on which to al
 ROFORMER_TRIES = 0        # BS-RoFormer: off. On 3 videos it never fixed a leak (31 → 49 words, 4 → 33) and took 20-30 min each
 PREFETCH = Path(os.environ.get('PREFETCH_DIR') or 'prefetch')  # the plan job's downloads: prefetch/<id>/
 PREFETCH_GAP = 3          # seconds between videos when the plan job downloads: one address, slowly, kinder to the cookies
-PREFETCH_MINUTES = 30     # the plan job stops downloading after this long
+PREFETCH_MINUTES = 30     # the plan job stops downloading the runners' videos after this long
+POOL_MINUTES = 40         # ... and extra videos for later runs (while the cookies work) after this long in all
 PREFETCH_BLOCKS = 3       # ... or after this many blocked videos in a row (expired cookies)
 
 
@@ -327,61 +328,86 @@ def add(urls, budget, skip_rejected=False):
     return 1 if report.crashed else 0
 
 
-def prefetch(jobs, lines):
-    """Downloads every job's audio into PREFETCH/<id>/, from this one job, one video at a time. The runners then never
+def pool_entries():
+    """Videos downloaded by earlier runs and not made yet (the workflow puts their audio into PREFETCH first)."""
+    out = []
+    for d in sorted(PREFETCH.iterdir()) if PREFETCH.is_dir() else []:
+        got = fetch.prefetched(PREFETCH, d.name)
+        if got:
+            info = got[0]
+            out.append({'id': d.name, 'title': info.get('title'), 'duration': info.get('duration'),
+                        'views': info.get('view_count'), 'src': 'downloaded by an earlier run', 'pool': True})
+    return out
+
+
+def drop_from_pool(vids):
+    for vid in vids:
+        shutil.rmtree(PREFETCH / vid, ignore_errors=True)
+
+
+def prefetch(vids, lines, extra=()):
+    """Downloads the videos' audio into PREFETCH/<id>/, from this one job, one video at a time. The runners then never
     touch YouTube: four runners using the same cookies from four addresses at once got them revoked within hours.
-    Keeps in each job only the videos that downloaded; unusable videos are rejected. Returns how many downloaded."""
+    Videos already there (left by an earlier run) aren't downloaded again; unusable videos are rejected. While the
+    cookies still work, it then downloads `extra` videos for later runs (cookies only last hours). Returns the
+    videos of `vids` that are ready, in order."""
     import upload
 
     chain = fetch.Chain(upload.status(), ignore_rest=True, log=log)
-    end_by = time.time() + PREFETCH_MINUTES * 60
-    got, rejected, blocked, streak, stopped = 0, [], [], 0, ''
-    for job in jobs:
-        kept = []
-        for u in fetch.split_urls(job['ids']):
-            vid = fetch.video_id(u)
-            if not vid:
-                lines.append(f'- not a YouTube video link: {code(u)}')
-                continue
-            if stopped:
-                break
-            if time.time() > end_by:
-                stopped = f'out of time after {PREFETCH_MINUTES} min'
-                break
-            d = PREFETCH / vid
-            d.mkdir(parents=True, exist_ok=True)
-            try:
-                info, m = chain.info(vid)
-                why = fetch.usable(info, MAX_MANUAL_SECONDS)
-                if why:
-                    raise fetch.VideoError(why)
-                chain.audio(info, m, d)
-                (d / 'method.txt').write_text(m['label'], encoding='utf-8')
-                kept.append(vid)
+    start = time.time()
+    ready, got, pooled, rejected, blocked, streak, stopped = [], 0, 0, [], [], 0, ''
+    for k, u in enumerate(list(vids) + list(extra)):
+        for_runners = k < len(vids)
+        vid = fetch.video_id(u)
+        if not vid:
+            lines.append(f'- not a YouTube video link: {code(u)}')
+            continue
+        if fetch.prefetched(PREFETCH, vid):
+            if for_runners:
+                ready.append(vid)
+            continue
+        if stopped:
+            continue
+        if time.time() > start + (PREFETCH_MINUTES if for_runners else POOL_MINUTES) * 60:
+            stopped = f'out of time after {PREFETCH_MINUTES if for_runners else POOL_MINUTES} min'
+            continue
+        d = PREFETCH / vid
+        d.mkdir(parents=True, exist_ok=True)
+        try:
+            info, m = chain.info(vid)
+            why = fetch.usable(info, MAX_MANUAL_SECONDS)
+            if why:
+                raise fetch.VideoError(why)
+            chain.audio(info, m, d)
+            (d / 'method.txt').write_text(m['label'], encoding='utf-8')
+            if for_runners:
+                ready.append(vid)
                 got += 1
-                streak = 0
-                log(f'  {vid}: downloaded ({m["label"]})')
-                if m.get('cookies') and (chain.rows.get('dl:pot') or {}).get('failed'):
-                    chain.skip.add('dl:pot')  # GitHub's address is blocked without cookies: don't ask YouTube twice a video
-            except fetch.VideoError as e:
-                shutil.rmtree(d, ignore_errors=True)
-                rejected.append(f'{vid} ({str(e)[:80]})')
-                upload.reject(vid, str(e))
-            except fetch.Blocked as e:
-                shutil.rmtree(d, ignore_errors=True)
-                blocked.append(vid)
-                streak += 1
-                log(f'  {vid}: blocked: {str(e)[:200]}')
-                if streak >= PREFETCH_BLOCKS:
-                    stopped = f'{streak} videos in a row were blocked'
-            except Exception as e:  # noqa: BLE001 — a timeout or our own bug: skip this video, keep going
-                shutil.rmtree(d, ignore_errors=True)
-                blocked.append(vid)
-                log(f'  {vid}: failed: {type(e).__name__}: {str(e)[:200]}')
-            time.sleep(PREFETCH_GAP)
-        job['ids'] = ' '.join(kept)
-    jobs[:] = [j for j in jobs if j['ids']]
-    lines.append(f'\n**Downloaded {got}** here (one address, one at a time)' + (f'; stopped: {stopped}' if stopped else '') + '.')
+            else:
+                pooled += 1
+            streak = 0
+            log(f'  {vid}: downloaded ({m["label"]})')
+            if m.get('cookies') and (chain.rows.get('dl:pot') or {}).get('failed'):
+                chain.skip.add('dl:pot')  # GitHub's address is blocked without cookies: don't ask YouTube twice a video
+        except fetch.VideoError as e:
+            shutil.rmtree(d, ignore_errors=True)
+            rejected.append(f'{vid} ({str(e)[:80]})')
+            upload.reject(vid, str(e))
+        except fetch.Blocked as e:
+            shutil.rmtree(d, ignore_errors=True)
+            blocked.append(vid)
+            streak += 1
+            log(f'  {vid}: blocked: {str(e)[:200]}')
+            if streak >= PREFETCH_BLOCKS:
+                stopped = f'{streak} videos in a row were blocked'
+        except Exception as e:  # noqa: BLE001 — a timeout or our own bug: skip this video, keep going
+            shutil.rmtree(d, ignore_errors=True)
+            blocked.append(vid)
+            log(f'  {vid}: failed: {type(e).__name__}: {str(e)[:200]}')
+        time.sleep(PREFETCH_GAP)
+    lines.append(f'\n**Ready: {len(ready)}** ({len(ready) - got} downloaded by an earlier run, {got} downloaded now)'
+                 + (f'; {pooled} more downloaded for later runs' if pooled else '')
+                 + (f'; downloads stopped: {stopped}' if stopped else '') + '.')
     if rejected:
         lines.append('- rejected: ' + ' · '.join(rejected))
     if blocked:
@@ -392,7 +418,7 @@ def prefetch(jobs, lines):
         upload.save_status(list(chain.rows.values()))
     except Exception as e:  # noqa: BLE001
         log(f'could not save the download chain state: {e}')
-    return got
+    return ready
 
 
 def plan(urls, runners, minutes):
@@ -407,23 +433,26 @@ def plan(urls, runners, minutes):
     if fixed or left:
         lines.append(f'AI: {fixed} waiting scene(s) named and translated now; {left if left is not None else "?"} still waiting.')
     if urls.strip():
-        jobs = [{'part': 1, 'ids': urls.strip(), 'budget': 45, 'auto': False}]
-        timeout = 75
         lines.append(f'Pasted links: {len(fetch.split_urls(urls))}')
+        ready = prefetch(fetch.split_urls(urls), lines)
+        jobs = [{'part': 1, 'ids': ' '.join(ready), 'budget': 45, 'auto': False}] if ready else []
+        timeout = 75
     else:
         runners = max(1, min(int(runners), 10))
         minutes = max(20, min(int(minutes), 300))
         want = find.videos_per_runner(minutes) * runners
+        pool = pool_entries()
         found, notes = find.gather(find.load_sources(), log=log)
-        ids = list(dict.fromkeys(e['id'] for e in found if e.get('id')))
+        entries = pool + found  # the pool first: a video both listed and downloaded counts as downloaded
+        ids = list(dict.fromkeys(e['id'] for e in entries if e.get('id')))
         skip = set()
         for k in range(0, len(ids), 400):
             kn = upload.known(ids[k:k + 400])
             skip.update(kn.get('used', []))
             skip.update(kn.get('rejected', []))
-        cands = find.candidates(found, skip)
+        cands = find.candidates(entries, skip)
         scores = {}
-        for k in range(0, min(len(cands), 600), 100):  # the AI rates the titles: very famous and funny
+        for k in range(0, min(len(cands), 700), 100):  # the AI rates the titles: very famous and funny
             chunk = cands[k:k + 100]
             try:
                 got = upload.rate([e.get('title') or '' for e in chunk])
@@ -433,19 +462,29 @@ def plan(urls, runners, minutes):
             if got:
                 scores.update({e['id']: s for e, s in zip(chunk, got)})
         good = find.apply_scores(cands, scores)
-        lines.append(f'{len(cands)} with {find.MIN_VIEWS:,}+ views (or views unknown); the AI rated {len(scores)} '
-                     f'and {sum(1 for s in scores.values() if s >= find.MIN_SCORE)} scored {find.MIN_SCORE}+ for "very famous and funny".')
-        picked = find.pick(good, skip, want)
-        parts = find.split(picked, runners)
-        jobs = [{'part': i + 1, 'ids': ' '.join(e['id'] for e in p), 'budget': minutes, 'auto': True} for i, p in enumerate(parts)]
-        timeout = minutes + 35
-        lines.append(f'Listed {len(ids)} videos ({len(skip)} already made or rejected); picked {len(picked)} for {len(jobs)} runner(s) of {minutes} min.')
+        keep = {e['id'] for e in good}
+        drop_from_pool(e['id'] for e in pool if e['id'] not in keep)  # made, rejected, or not famous and funny enough
+        from_pool = find.best_first([e for e in good if e.get('pool')])
+        new = find.pick([e for e in good if not e.get('pool')], skip, max(0, want - len(from_pool)) + want)
+        picked = from_pool + new[:max(0, want - len(from_pool))]
+        extra = new[len(picked) - len(from_pool):]  # downloaded for later runs while the cookies work
+        lines.append(f'{len(pool)} video(s) left by earlier runs, {len(from_pool)} still wanted. '
+                     f'Listed {len(ids)} videos ({len(skip)} already made or rejected); {len(cands)} with '
+                     f'{find.MIN_VIEWS:,}+ views (or views unknown); the AI rated {len(scores)} and '
+                     f'{sum(1 for s in scores.values() if s >= find.MIN_SCORE)} scored {find.MIN_SCORE}+ for "very famous and funny".')
         lines += ['- ' + n for n in notes]
-        for i, p in enumerate(parts):
-            lines.append(f'\n**Runner {i + 1}:** ' + ' · '.join(f"[{(e.get('title') or e['id'])[:60].replace('[', '(').replace(']', ')')}](https://www.youtube.com/watch?v={e['id']})" + (f" ({e['score']}/10)" if 'score' in e else '') for e in p))
-        if not jobs:
+        if not picked:
             raise SystemExit('No new clips found: add searches or channels to factory/sources.json.')
-    got = prefetch(jobs, lines)
+        ready = prefetch([e['id'] for e in picked], lines, extra=[e['id'] for e in extra])
+        by_id = {e['id']: e for e in picked}
+        parts = find.split(ready, find.runners_for(len(ready), runners, minutes))
+        jobs = [{'part': i + 1, 'ids': ' '.join(p), 'budget': minutes, 'auto': True} for i, p in enumerate(parts)]
+        timeout = minutes + 35
+        for i, p in enumerate(parts):
+            lines.append(f'\n**Runner {i + 1}:** ' + ' · '.join(
+                f"[{(by_id[v].get('title') or v)[:60].replace('[', '(').replace(']', ')')}](https://www.youtube.com/watch?v={v})"
+                + (f" ({by_id[v]['score']}/10)" if 'score' in by_id[v] else '') for v in p))
+    got = sum(len(j['ids'].split()) for j in jobs)
     out = {'matrix': json.dumps({'include': jobs}), 'timeout': str(timeout), 'count': str(got)}
     path = os.environ.get('GITHUB_OUTPUT')
     if path:

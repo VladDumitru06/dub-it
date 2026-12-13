@@ -70,6 +70,19 @@ class FamousAndFunny(unittest.TestCase):
         self.assertEqual(got, ['v0000000003', 'v0000000001', 'v0000000004'], 'score first, then views')
 
 
+class Pool(unittest.TestCase):
+    def test_best_first(self):
+        es = [{'id': 'a', 'score': 8, 'views': 1}, {'id': 'b', 'score': 9, 'views': 1}, {'id': 'c', 'score': 8, 'views': 5},
+              {'id': 'd'}]
+        self.assertEqual([e['id'] for e in find.best_first(es)], ['b', 'c', 'a', 'd'])
+
+    def test_runners_for(self):
+        self.assertEqual(find.runners_for(0, 4, 100), 0)
+        self.assertEqual(find.runners_for(8, 4, 100), 1, 'a handful of videos: one runner')
+        self.assertEqual(find.runners_for(20, 4, 100), 2)
+        self.assertEqual(find.runners_for(68, 4, 100), 4, 'never more than asked')
+
+
 class Split(unittest.TestCase):
     def test_dealt_evenly(self):
         self.assertEqual(find.split(list(range(7)), 3), [[0, 3, 6], [1, 4], [2, 5]])

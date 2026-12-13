@@ -463,6 +463,11 @@ def plan(urls, runners, minutes):
             if got:
                 scores.update({e['id']: s for e, s in zip(chunk, got)})
         good = find.apply_scores(cands, scores)
+        low = [(v, f'not famous and funny enough ({s}/10 from the AI)') for v, s in scores.items() if s < find.MIN_SCORE]
+        try:  # remembered as rejected, so the same titles aren't rated again every run (the AI has a daily limit)
+            upload.reject_many(low)
+        except Exception as e:  # noqa: BLE001
+            log(f'  could not save the low ratings: {e}')
         keep = {e['id'] for e in good}
         drop_from_pool(e['id'] for e in pool if e['id'] not in keep)  # made, rejected, or not famous and funny enough
         from_pool = find.best_first([e for e in good if e.get('pool')])[:want]
@@ -522,6 +527,7 @@ def main():
     a.add_argument('urls', nargs='+')
     a.add_argument('--budget', default='45m', help='stop starting new videos after this long (e.g. 45m)')
     a.add_argument('--skip-rejected', action='store_true', help='skip videos rejected before (automatic runs)')
+    sub.add_parser('redo-ai', help='name and translate the scenes that wait for the AI')
     pl = sub.add_parser('plan', help="the workflow's job list: pasted URLs, or clips found automatically")
     pl.add_argument('--urls', default='')
     pl.add_argument('--runners', default='4')
@@ -531,6 +537,15 @@ def main():
         sys.exit(add(' '.join(args.urls), parse_budget(args.budget), args.skip_rejected))
     if args.cmd == 'plan':
         sys.exit(plan(args.urls, args.runners, args.minutes))
+    if args.cmd == 'redo-ai':
+        import upload
+        fixed, left = upload.redo_all_ai(log, rounds=60)
+        msg = f'AI: {fixed} waiting scene(s) named and translated; {left if left is not None else "?"} still waiting.'
+        log(msg)
+        summary = os.environ.get('GITHUB_STEP_SUMMARY')
+        if summary:
+            with open(summary, 'a', encoding='utf-8') as f:
+                f.write(msg + '\n')
 
 
 if __name__ == '__main__':

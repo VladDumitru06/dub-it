@@ -1,0 +1,23 @@
+# Scenes saved while the free AI services were at their daily limits wait, hidden, without names or Romanian.
+# Run this by hand after the limits reset (00:00 UTC) to name and translate them. Under a minute; no models.
+# (Every "Make scenes" run also does this first.)
+name: Name waiting scenes
+
+on:
+  workflow_dispatch:
+
+jobs:
+  redo-ai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FACTORY_KEY: ${{ secrets.FACTORY_KEY }}
+      SITE_URL: https://dub-it.pages.dev
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests
+      - run: python factory/factory.py redo-ai

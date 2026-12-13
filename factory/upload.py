@@ -75,6 +75,12 @@ def reject(video_id, reason):
     return _call('POST', '/api/factory/reject', json={'videoId': video_id, 'reason': reason[:300]})
 
 
+def reject_many(items):
+    """items: [(video_id, reason)]. Sent 500 at a time."""
+    for k in range(0, len(items), 500):
+        _call('POST', '/api/factory/reject', json={'videos': [{'videoId': v, 'reason': r[:300]} for v, r in items[k:k + 500]]})
+
+
 def scene(data, bg_path, voice_path):
     """Uploads one scene. The server names the characters and translates the lines (that can take a minute).
     Re-sending the same scene is safe: the server answers with the one it already has."""

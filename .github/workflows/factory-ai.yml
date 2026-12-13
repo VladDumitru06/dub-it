@@ -1,9 +1,11 @@
 # Scenes saved while the free AI services were at their daily limits wait, hidden, without names or Romanian.
-# Run this by hand after the limits reset (00:00 UTC) to name and translate them. Under a minute; no models.
-# (Every "Make scenes" run also does this first.)
+# Every night, just after the limits reset (00:00 UTC), this names and translates them (Vlad agreed, 2026-12-13).
+# Under a minute; no models. It can also be run by hand, and every "Make scenes" run does this first.
 name: Name waiting scenes
 
 on:
+  schedule:
+    - cron: "20 0 * * *"
   workflow_dispatch:
 
 jobs:

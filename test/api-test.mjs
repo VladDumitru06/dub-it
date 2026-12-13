@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mockD1, mockR2, mockAI, mockFetch } from './mocks.mjs';
 import { handle, VERSION } from '../lib/api.js';
 import { parseRange, roleFlags, pickScene } from '../lib/scenes.js';
-import { parseNames, parseNumbered, shortName, checkScene, voiceHints, earlierHints } from '../lib/factory-api.js';
+import { parseNames, parseNumbered, shortName, checkScene, voiceHints, earlierHints, parseScores } from '../lib/factory-api.js';
 
 const net = mockFetch();
 globalThis.fetch = net.fetch; // the other AI services are fake too: no network
@@ -356,6 +356,30 @@ let sceneId;
   assert.equal(checkScene(sceneJson({ context: 'x'.repeat(9000) })).context.length, 6000);
   assert.equal(earlierHints(null), '');
   assert.equal(earlierHints([null, null]), '');
+}
+
+// ---- rating found clips: very famous and funny ----
+{
+  assert.deepEqual(parseScores('1. 7\n2. 10/10\n3. 0', 3), [7, 10, 0]);
+  assert.equal(parseScores('1. 7\n2. eleven', 2), null);
+  assert.equal(parseScores('1. 7\n2. 11', 2), null, '0-10 only');
+  assert.equal(parseScores('1. 7', 2), null, 'every title');
+
+  const e = newEnv();
+  const titles = ['Friends: Ross Cheats on Rachel (Season 3 Clip) | TBS', 'Sing (2016) - Shake It Off Song Scene', 'The Boy Next Door (1/10) Movie CLIP'];
+  let r = await call(e, 'POST', '/api/factory/rate', { body: { titles } });
+  assert.equal(r.status, 401, 'needs the key');
+  r = await call(e, 'POST', '/api/factory/rate', { headers: auth, body: { titles } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.scores, [9, 1, 5]);
+  const p = e.AI.prompts.at(-1);
+  assert.match(p.user, /^1\. Friends: Ross Cheats/);
+  r = await call(e, 'POST', '/api/factory/rate', { headers: auth, body: { titles: [] } });
+  assert.equal(r.status, 400);
+  e.AI.junk = true;
+  r = await call(e, 'POST', '/api/factory/rate', { headers: auth, body: { titles } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.scores, null, 'AI busy: no scores, the factory goes by views');
 }
 
 // ---- a random scene for N players: at least N roles, the closest first ----

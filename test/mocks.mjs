@@ -129,6 +129,10 @@ export function fakeAnswer(system, user) {
     const n = Number(/Speakers: (\d+)/.exec(user)[1]);
     return 'Sure!\n```json\n' + JSON.stringify({ title: 'Casablanca (1942): At the airport', names: FAKE_NAMES.slice(0, n) }) + '\n```';
   }
+  if (/Rate each one from 0 to 10/.test(system)) { // clip rating: sitcoms high, songs low, the rest middling
+    return user.split('\n').map((l) => /^(\d+)\. (.*)$/.exec(l)).filter(Boolean)
+      .map(([, n, t]) => `${n}. ${/song|trailer/i.test(t) ? 1 : /friends|office/i.test(t) ? '9/10' : 5}`).join('\n');
+  }
   if (/into Romanian/.test(system)) {
     return user.split('\n').filter((l) => /^\d+\. /.test(l)).map((l) => l.replace(/^(\d+)\. \[[^\]]+\] (.*)$/, '$1. RO $2')).join('\n');
   }

@@ -55,20 +55,32 @@ def redo_ai(limit=2):
     return _call('POST', '/api/factory/redo-ai', json={'limit': limit}, timeout=150, tries=1)
 
 
-def redo_all_ai(log=print, rounds=8):
-    """Calls redo_ai until nothing is left or a round fixes nothing. Never raises."""
-    fixed = 0
+def redo_all_ai(log=print, rounds=8, patience=0, wait=65, minutes=None):
+    """Calls redo_ai until nothing is left or a round fixes nothing. With `patience`, a round that fixes nothing
+    (the free AI services allow only so many words a minute) is followed by a `wait`-second pause and another
+    try, up to `patience` times in a row; `minutes` caps the whole thing. Never raises."""
+    fixed, idle, left = 0, 0, None
+    end_by = time.time() + minutes * 60 if minutes else None
     for _ in range(rounds):
         try:
             r = redo_ai()
+            got, left = len(r.get('fixed', [])), r.get('left')
         except Exception as e:  # noqa: BLE001
             log(f'  redo-ai: {e}')
+            got = 0
+        fixed += got
+        if left == 0:
             break
-        fixed += len(r.get('fixed', []))
-        if not r.get('fixed') or not r.get('left'):
-            log(f"  redo-ai: {fixed} fixed, {r.get('left', '?')} still waiting for the AI")
-            return fixed, r.get('left')
-    return fixed, None
+        if got:
+            idle = 0
+            continue
+        if idle >= patience or (end_by and time.time() + wait > end_by):
+            break
+        idle += 1
+        log(f'  redo-ai: nothing named this round ({fixed} so far, {left if left is not None else "?"} waiting); trying again in {wait} s')
+        time.sleep(wait)
+    log(f"  redo-ai: {fixed} fixed, {left if left is not None else '?'} still waiting for the AI")
+    return fixed, left
 
 
 def reject(video_id, reason):

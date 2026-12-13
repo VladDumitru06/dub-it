@@ -539,7 +539,7 @@ def main():
         sys.exit(plan(args.urls, args.runners, args.minutes))
     if args.cmd == 'redo-ai':
         import upload
-        fixed, left = upload.redo_all_ai(log, rounds=60)
+        fixed, left = upload.redo_all_ai(log, rounds=1000, patience=8, minutes=75)
         msg = f'AI: {fixed} waiting scene(s) named and translated; {left if left is not None else "?"} still waiting.'
         log(msg)
         summary = os.environ.get('GITHUB_STEP_SUMMARY')

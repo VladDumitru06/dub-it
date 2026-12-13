@@ -452,7 +452,7 @@ def plan(urls, runners, minutes):
             skip.update(kn.get('rejected', []))
         cands = find.candidates(entries, skip)
         scores = {}
-        for k in range(0, min(len(cands), 700), 100):  # the AI rates the titles: very famous and funny
+        for k in range(0, min(len(cands), 2000), 100):  # the AI rates the titles: very famous and funny
             chunk = cands[k:k + 100]
             try:
                 got = upload.rate([e.get('title') or '' for e in chunk])

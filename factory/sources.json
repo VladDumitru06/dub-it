@@ -1,5 +1,5 @@
 {
-  "_about": "Where the factory finds clips automatically (factory/find.py). Goal: VERY FAMOUS and FUNNY dialogue scenes. channels: `start` = a fixed list from that position (Movieclips \"Popular videos\": its most viewed uploads), otherwise a random stretch of `take` uploads from the newest `depth`. searches: `searches_per_run` random ones each run, `search_results` results each; their titles must say scene or clip. Then: clips under 1M views are dropped, the AI rates the titles 0-10 for \"very famous and funny\" (7+ kept), and the best go first.",
+  "_about": "Where the factory finds clips automatically (factory/find.py). Goal: VERY FAMOUS and FUNNY dialogue scenes. channels: `start` = a fixed list from that position (\"Popular videos\" playlists, UULP + the channel id without UC: the most viewed uploads of Movieclips and of the official channels of famous comedies), otherwise a random stretch of `take` uploads from the newest `depth`. searches: `searches_per_run` random ones each run, `search_results` results each; their titles must say scene or clip. Then: clips under 1M views are dropped, the AI rates the titles 0-10 for \"very famous and funny\" (7+ kept), and the best go first.",
   "channels": [
     {
       "name": "Movieclips popular",
@@ -8,13 +8,115 @@
       "take": 200
     },
     {
+      "name": "The Office popular",
+      "url": "https://www.youtube.com/playlist?list=UULPa90xqK2odw1KV5wHU9WRhg",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "Friends popular",
+      "url": "https://www.youtube.com/playlist?list=UULPijVIIfFzspulKc7yWA2Qhg",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "Parks and Recreation popular",
+      "url": "https://www.youtube.com/playlist?list=UULP084FSD0cO4ZOS5SonULRCQ",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "The Big Bang Theory popular",
+      "url": "https://www.youtube.com/playlist?list=UULPCxmzh3f-wwRZ-bEdLb80Og",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "Modern Family popular",
+      "url": "https://www.youtube.com/playlist?list=UULPv-nYBrZesbMKctb8hWFeMA",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "Saturday Night Live popular",
+      "url": "https://www.youtube.com/playlist?list=UULPqFzWxSCi39LnW1JKFR3efg",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "Key & Peele popular",
+      "url": "https://www.youtube.com/playlist?list=UULPdN4aXTrHAtfgbVG9HjBmxQ",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "Comedy Central popular",
+      "url": "https://www.youtube.com/playlist?list=UULPUsN5ZwHx2kILm84-jPDeXw",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "The Simpsons popular",
+      "url": "https://www.youtube.com/playlist?list=UULPBEs6bo-IfbVynwfbBAJu3A",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "Schitt's Creek popular",
+      "url": "https://www.youtube.com/playlist?list=UULPVmFdp0CSRyvSCAsQjwkRuA",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "Superstore popular",
+      "url": "https://www.youtube.com/playlist?list=UULP1i7d7ZYO2QnNh__holyQpg",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "Brooklyn Nine-Nine popular",
+      "url": "https://www.youtube.com/playlist?list=UULPtRa82x1BwQdnpHf0Es4gcQ",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "The IT Crowd popular",
+      "url": "https://www.youtube.com/playlist?list=UULPlNe_vpLF2nXI_SptgqpK4Q",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "The Good Place popular",
+      "url": "https://www.youtube.com/playlist?list=UULPdL4mbU1wh9lbIqwQKmjjDw",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "It's Always Sunny popular",
+      "url": "https://www.youtube.com/playlist?list=UULPGgeXlCDp4aEq6EoMgKxsOQ",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "Arrested Development popular",
+      "url": "https://www.youtube.com/playlist?list=UULPyGq8IpCzBL8BgYI91X8Fwg",
+      "start": 1,
+      "take": 150
+    },
+    {
+      "name": "Two and a Half Men popular",
+      "url": "https://www.youtube.com/playlist?list=UULPljRE_acPpAaKI9yPfVZduA",
+      "start": 1,
+      "take": 150
+    },
+    {
       "name": "Movieclips",
       "url": "https://www.youtube.com/@MOVIECLIPS/videos",
       "depth": 6000,
       "take": 200
     }
   ],
-  "searches_per_run": 20,
+  "searches_per_run": 30,
   "search_results": 30,
   "searches": [
     "friends funny scene",

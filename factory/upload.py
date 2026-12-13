@@ -51,7 +51,7 @@ def rate(titles):
 
 
 def redo_ai(limit=2):
-    """Scenes saved while the AI was busy get their names and translation: {fixed, still, left}."""
+    """Scenes saved while the AI was busy get their names: {fixed, still, left}."""
     return _call('POST', '/api/factory/redo-ai', json={'limit': limit}, timeout=150, tries=1)
 
 
@@ -94,7 +94,7 @@ def reject_many(items):
 
 
 def scene(data, bg_path, voice_path):
-    """Uploads one scene. The server names the characters and translates the lines (that can take a minute).
+    """Uploads one scene. The server names the characters (that can take a minute).
     Re-sending the same scene is safe: the server answers with the one it already has."""
     with open(bg_path, 'rb') as bg, open(voice_path, 'rb') as voice:
         files = {

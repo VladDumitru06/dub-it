@@ -254,8 +254,7 @@ def process(vid, chain, work, rep):
         out.append(f"- ✅ **[{res.get('title')}]({SITE}/dev.html?scene={res['id']})** · {w['a']:.1f}–{w['b']:.1f} s ({w['b'] - w['a']:.0f} s) · "
                    f"{res.get('n')} roles of {res.get('speakers')} ({names}) · leak {w['leak']} ({w['sep']}) · "
                    f"overlap {w.get('overlap', 0):.0%} · conf {w.get('conf', 0):.2f} · voices mix {w.get('mix', '–')} same {w.get('same', '–')} · "
-                   f"RO {'yes' if res.get('ro') else 'no'} · {kb} KB" +
-                   (' · ⏳ AI busy: names and Romanian come later' if res.get('status') == 'ai' else ''))
+                   f"{kb} KB" + (' · ⏳ AI busy: the names come later' if res.get('status') == 'ai' else ''))
         log(f"  scene {res['id']}: {res.get('title')}")
     lap('encode + upload')
     del t['start']
@@ -319,7 +318,7 @@ def add(urls, budget, skip_rejected=False):
         report.notes.append(COOKIES_DEAD_NOTE)
     fixed, left = upload.redo_all_ai(log)
     if fixed or left:
-        report.notes.append(f'AI: {fixed} waiting scene(s) named and translated now; {left if left is not None else "?"} still waiting.')
+        report.notes.append(f'AI: {fixed} waiting scene(s) named now; {left if left is not None else "?"} still waiting.')
     try:
         upload.save_status(list(chain.rows.values()))
     except Exception as e:  # noqa: BLE001
@@ -431,7 +430,7 @@ def plan(urls, runners, minutes):
     lines = []
     fixed, left = upload.redo_all_ai(log)
     if fixed or left:
-        lines.append(f'AI: {fixed} waiting scene(s) named and translated now; {left if left is not None else "?"} still waiting.')
+        lines.append(f'AI: {fixed} waiting scene(s) named now; {left if left is not None else "?"} still waiting.')
     if urls.strip():
         lines.append(f'Pasted links: {len(fetch.split_urls(urls))}')
         ready, _ = prefetch(fetch.split_urls(urls), lines)
@@ -527,7 +526,7 @@ def main():
     a.add_argument('urls', nargs='+')
     a.add_argument('--budget', default='45m', help='stop starting new videos after this long (e.g. 45m)')
     a.add_argument('--skip-rejected', action='store_true', help='skip videos rejected before (automatic runs)')
-    sub.add_parser('redo-ai', help='name and translate the scenes that wait for the AI')
+    sub.add_parser('redo-ai', help='name the characters of the scenes that wait for the AI')
     pl = sub.add_parser('plan', help="the workflow's job list: pasted URLs, or clips found automatically")
     pl.add_argument('--urls', default='')
     pl.add_argument('--runners', default='4')
@@ -540,7 +539,7 @@ def main():
     if args.cmd == 'redo-ai':
         import upload
         fixed, left = upload.redo_all_ai(log, rounds=1000, patience=8, minutes=40)
-        msg = f'AI: {fixed} waiting scene(s) named and translated; {left if left is not None else "?"} still waiting.'
+        msg = f'AI: {fixed} waiting scene(s) named; {left if left is not None else "?"} still waiting.'
         log(msg)
         summary = os.environ.get('GITHUB_STEP_SUMMARY')
         if summary:

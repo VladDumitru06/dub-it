@@ -13,7 +13,7 @@ Live: https://dub-it.pages.dev · Health check: https://dub-it.pages.dev/api/hea
   - `dev.html?scene=<id>`: the scene preview. It has original and dubbed modes, subtitles, and the live gap between sound and picture. "Cine joacă" picks how many players there are (random roles); the characters nobody plays keep their original voice. Open `dev.html` with no id and tap "🎲 Scenă la întâmplare" to get a random ready scene for 2–6 players (it skips the ones already opened on that phone).
 - **API:** Cloudflare Pages Functions. `functions/api/[[path]].js` hands every `/api/*` request to `lib/api.js`.
   - `lib/scenes.js`: the scene catalog and the media route (`GET /api/media/<id>/bg.m4a`, with Range support).
-  - `lib/factory-api.js`: the routes the factory calls. Saving a scene also uses AI to name the characters and translate the lines to Romanian.
+  - `lib/factory-api.js`: the routes the factory calls. Saving a scene also uses AI to name the characters (the lines stay in the original language).
   - `lib/ai.js`: the free AI chain from Impostor.
 - **Data:**
   - D1 database `dub-it-db` (binding `DB`): rooms and the scene catalog.
@@ -31,7 +31,7 @@ GitHub → Actions → **Make scenes** → Run workflow:
 - **Leave the links empty** to let the factory find clips itself: **very famous, funny scenes** (`factory/sources.json`: Movieclips' most viewed uploads and searches for famous sitcoms and comedy films; clips under 1M views are dropped and the AI keeps only titles it rates 7+/10). "runners" is how many machines work at most (default 4), and "minutes" is how long each one works (default 100). About 50 clips per default run. **runners 0 = download only**: right after new cookies, it saves about 68 clips' audio for the next runs (kept 3 days) without waiting for a run in progress.
 - **Or paste one or more YouTube links**, separated by spaces. One machine makes those.
 
-Each clip takes about 7–10 minutes. The run's summary page lists every new scene with a link to `dev.html?scene=<id>`. A video that gives no scene is remembered as rejected, with the reason. Scenes saved while the AI was busy wait as `ai` (hidden) and get their names and Romanian from **Name waiting scenes**, which runs every night at 00:20 UTC (or by hand), and at the start of every run.
+Each clip takes about 7–10 minutes. The run's summary page lists every new scene with a link to `dev.html?scene=<id>`. A video that gives no scene is remembered as rejected, with the reason. Scenes saved while the AI was busy wait as `ai` (hidden) and get their names from **Name waiting scenes**, which runs every night at 00:20 UTC (or by hand), and at the start of every run.
 
 Repository secrets the factory needs:
 

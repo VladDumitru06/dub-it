@@ -16,7 +16,7 @@ Players open the site on their phones and join a room. The game picks a movie or
 | Where processing runs | **Online only, never on Vlad's PC.** A nightly **GitHub Actions** job (the "factory") |
 | Characters vs players | **Roles ≥ players.** 2 players with a 5-character scene is fine; 5 players with 4 characters is not. Characters nobody plays keep their original voice (decided 2026-12-11) |
 | YouTube downloads | YouTube blocks GitHub's servers, so the factory downloads with **cookies from a spare Google account** (`YT_COOKIES`). Internet Archive films are the fallback (phase 3) |
-| Line language | Original text plus an AI-written **Romanian translation**; the host picks per room |
+| Line language | The original text only. **No Romanian translation** (Vlad, 2026-12-14); scenes made before keep the `ro` lines they got |
 | Hub (vlads-games.pages.dev) | Add the card **only once the game is playable** |
 | Use | Non-commercial, just for fun with friends |
 
@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS scenes (
   lang TEXT NOT NULL,           -- language of the original lines, e.g. 'en'
   title TEXT NOT NULL,          -- e.g. "Casablanca (1942): Here's looking at you, kid"
   data TEXT NOT NULL,           -- JSON, see below
-  status TEXT NOT NULL,         -- 'ready' | 'ai' (waiting for names/translation) | 'broken' | 'off'
+  status TEXT NOT NULL,         -- 'ready' | 'ai' (waiting for AI names) | 'broken' | 'off'
   plays INTEGER NOT NULL DEFAULT 0,
   reports INTEGER NOT NULL DEFAULT 0,
   created INTEGER NOT NULL
@@ -152,8 +152,8 @@ The schema lives in `lib/scenes.js` (`SCENES_SCHEMA`) and is applied once per is
 - `chars[i].role`: the character has a real part (2+ lines or 3+ s of speech). Only roles are handed to players; `n` counts them. Up to 10 characters, so small extras stay in the scene with their original voice. A character whose name the AI couldn't give gets `"fallback": true` ("Personajul 2").
 - `t0`/`t1` are seconds **from the scene start**, taken from WhisperX word timings.
 - `gain` is the RMS loudness of the original line in the dialogue track, used to bring each player's take to a similar loudness.
-- `ro` is filled by the server when the scene is saved (AI translation), unless `lang` is already `ro`.
-- `checks` are the factory's measurements (shown on the dev page); `ai` says which provider named and translated it.
+- `ro`: only in scenes made before 2026-12-14 (they were translated then); new scenes have no `ro` and no `ai.ro`.
+- `checks` are the factory's measurements (shown on the dev page); `ai` says which provider named the characters.
 
 ### R2 keys
 
@@ -308,7 +308,7 @@ sp.stop(); sp.resync(); sp.setOptions({...}); sp.destroy();
 | `POST /api/factory/scene` | factory | multipart: `scene` (JSON) + `bg` + `voice` (m4a); see below (**done**) |
 | `POST /api/factory/reject` | factory | `{videoId, reason}`: remember a video that gave no scene (**done**) |
 | `POST /api/factory/status` | factory | `{rows:[{name, until, ok, failed, err}]}`: the download chain's state (**done**) |
-| `POST /api/factory/redo-ai` | factory | `{limit}` → `{fixed, still, left}`: names and translates scenes saved while every AI service was busy (status `ai`), oldest first, only what is missing; done → `ready` (**done**) |
+| `POST /api/factory/redo-ai` | factory | `{limit}` → `{fixed, still, left}`: names the characters of scenes saved while every AI service was busy (status `ai`), oldest first; done → `ready` (**done**) |
 | `GET /api/factory/status` | **anyone** | chain state, scene counts by status and n, reject count; never ids (**done**) |
 
 All `/api/factory/*` routes except `GET /api/factory/status` need `Authorization: Bearer <FACTORY_KEY>` (503 when the secret is missing, 401 for a wrong key, compared in constant time). `FACTORY_KEY` is a Pages secret (`wrangler pages secret put FACTORY_KEY --project-name dub-it`) and a GitHub Actions secret.
@@ -316,11 +316,10 @@ All `/api/factory/*` routes except `GET /api/factory/status` need `Authorization
 **`POST /api/factory/scene` on the server** (`lib/factory-api.js`):
 1. Validate: `source:'yt'`, an 11-character video id, 15–90 s, 1–200 lines with times inside the scene, speakers numbered 0… with no gaps (≤ 10), the server works out the roles itself and `n` must be 2–8; each audio part 1 KB–3 MB.
 2. Same video with an overlapping window already saved (and not `off`) → return that scene's id with `dup: true`. Scenes set to `off` don't count here or in `known`, so **"set it off, paste the link again"** re-makes a scene with the current factory.
-3. **Name the characters first, then translate**, both with `ask()`, under one 80 s deadline:
-   - Names (30 s): video title, channel, **each speaker's voice pitch** (measured by the factory, `factory/pitch.py`: "S1: low voice (about 120 Hz, probably a man)"; kept as `chars[i].f0`), **the video description** (Movieclips descriptions name the characters; it starts at "CLIP DESCRIPTION" when there is one, links removed, never stored) and the speaker-labelled transcript in; JSON `{title: "Movie (Year): short scene name", names: [...]}` out, one distinct name per speaker, ≤ 16 characters. Fallback: "Character N" with `fallback: true`, and the video title. Without the description the AI guessed wrong (it called Mia "Jules" in Pulp Fiction).
-   - Romanian (medium effort): numbered lines **with the speaker's name** (`1. [Mia] …`) and a short note about the clip in; the same numbers out; plain spoken Romanian about as long as the original, agreeing with the speaker's gender. Skipped when `lang` is `ro`; on failure the scene is saved without `ro`.
+3. **Name the characters** with `ask()` (70 s; the lines are not translated):
+   - Names: video title, channel, **each speaker's voice pitch** (measured by the factory, `factory/pitch.py`: "S1: low voice (about 120 Hz, probably a man)"; kept as `chars[i].f0`), **the video description** (Movieclips descriptions name the characters; it starts at "CLIP DESCRIPTION" when there is one, links removed, never stored) and the speaker-labelled transcript in; JSON `{title: "Movie (Year): short scene name", names: [...]}` out, one distinct name per speaker, ≤ 16 characters. Fallback: "Character N" with `fallback: true`, and the video title. Without the description the AI guessed wrong (it called Mia "Jules" in Pulp Fiction).
 4. Colours from a 10-colour palette.
-5. Write `scenes/<id>/bg.m4a` and `voice.m4a` to R2, insert the row with `status = 'ready'`. If the names fell back or the translation failed, the status is `ai` instead (players never get it) and the video description is kept privately in `data.desc`, so `redo-ai` can finish the job later. The factory calls `redo-ai` when it plans a run and at the end of each runner.
+5. Write `scenes/<id>/bg.m4a` and `voice.m4a` to R2, insert the row with `status = 'ready'`. If the names fell back, the status is `ai` instead (players never get it) and the video description is kept privately in `data.desc`, so `redo-ai` can finish the job later. The factory calls `redo-ai` when it plans a run and at the end of each runner.
 
 ## 8. The scene factory (`factory/`, GitHub Actions, CPU only)
 
@@ -461,13 +460,13 @@ Each phase ends with tests passing (`node test/api-test.mjs`), a push to `main` 
 
 ### Phase 1: factory MVP + scene preview
 - `factory.yml` with the `url` input. `fetch.py` (chain steps 1–2), `separate.py` (Demucs), `transcribe.py`, `cut.py` (windows + checks), `upload.py`.
-- Server: `scenes` table, `/api/factory/scene|known|reject|status`, `/api/media/...`, AI naming + translation (copy `lib/ai.js`).
+- Server: `scenes` table, `/api/factory/scene|known|reject|status`, `/api/media/...`, AI naming (copy `lib/ai.js`; the Romanian translation was dropped on 2026-12-14).
 - `public/dev.html?scene=<id>`: plays a scene in original mode and in dub mode, with subtitles. It shows the drift between video and audio on screen.
   - **🎲 Scenă la întâmplare** (on the page with no id, and under each scene): a random ready scene for 2–6 players, skipping the ones opened on this phone.
   - **Cine joacă**: "N jucători" picks N random roles, as the game will (`castRoles` in scene-player.js), and each character can be switched by hand. The played characters go quiet and every other character keeps their original voice: 5 characters with 2 players gives 3 original voices. "Doar fundalul" silences everyone, which is how to listen for voice leaks.
 - **Done when** 10 scenes made from pasted URLs play in sync on Android Chrome and iOS Safari, and the background tracks have no audible voices.
 - **Status (2026-12-13, 18:00 UTC):** everything is built and live, and the factory finds and makes scenes on its own. 70 scenes are `ready` and 42 more wait for the AI (named by the nightly job): about 112 in all. Runs #12, #15 and #17 made 36, about 25 and about 50 (390, 278 and 407 runner-minutes). Sync measured muted on desktop Chrome: drift −1/−2 ms, no resyncs. Left: the phone checks (Samsung A56, iOS Safari). The free Actions minutes for December are nearly used up (about 350 left), so no more scene runs until January.
-- **The free AI's daily limits** (2026-12-13): rating about 1,300 titles and naming about 40 scenes used up Workers AI's 10,000 neurons a day by 15:00 UTC; Pollinations allows 100 replies a day per address, OVH a few a minute. Added `GROQ_API_KEY` (free: 8,000 tokens a minute for gpt-oss-120b, about one scene a minute) and `GEMINI_API_KEY` (its free quota ran out within minutes). So: the factory remembers clips rated below 7 (as rejects) instead of rating them again, and **"Name waiting scenes"** (`factory-ai.yml`) runs every night at 00:20 UTC, after the limits reset: it names and translates the scenes saved while the AI was at its limit, waiting out the per-minute limits, for at most 40 minutes.
+- **The free AI's daily limits** (2026-12-13): rating about 1,300 titles and naming about 40 scenes used up Workers AI's 10,000 neurons a day by 15:00 UTC; Pollinations allows 100 replies a day per address, OVH a few a minute. Added `GROQ_API_KEY` (free: 8,000 tokens a minute for gpt-oss-120b, about one scene a minute) and `GEMINI_API_KEY` (its free quota ran out within minutes). So: the factory remembers clips rated below 7 (as rejects) instead of rating them again, and **"Name waiting scenes"** (`factory-ai.yml`) runs every night at 00:20 UTC, after the limits reset: it names the scenes saved while the AI was at its limit, waiting out the per-minute limits, for at most 40 minutes.
 
 ### Phase 2: game core
 - Rooms (port from Impostor), lobby + QR + rejoin, casting, watch, record (section 6), waiting, premiere on phones.

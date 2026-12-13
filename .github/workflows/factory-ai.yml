@@ -1,5 +1,5 @@
-# Scenes saved while the free AI services were at their daily limits wait, hidden, without names or Romanian.
-# Every night, just after the limits reset (00:00 UTC), this names and translates them (Vlad agreed, 2026-12-13).
+# Scenes saved while the free AI services were at their daily limits wait, hidden, without character names.
+# Every night, just after the limits reset (00:00 UTC), this names them (Vlad agreed, 2026-12-13).
 # Under a minute; no models. It can also be run by hand, and every "Make scenes" run does this first.
 name: Name waiting scenes
 

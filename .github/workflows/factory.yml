@@ -14,7 +14,7 @@ on:
         required: false
         default: ""
       runners:
-        description: "Automatic: how many runners work at once (1-10)"
+        description: "Automatic: how many runners work at once (1-10; 0 = only download clips for later runs, while the cookies work)"
         required: false
         default: "4"
       minutes:
@@ -22,8 +22,9 @@ on:
         required: false
         default: "100"
 
+# Download-only runs (runners 0) don't wait for a run that is making scenes: fresh cookies last only hours.
 concurrency:
-  group: factory
+  group: ${{ inputs.runners == '0' && 'factory-download' || 'factory' }}
   cancel-in-progress: false
 
 env:
@@ -47,6 +48,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       timeout: ${{ steps.plan.outputs.timeout }}
       count: ${{ steps.plan.outputs.count }}
+      stored: ${{ steps.plan.outputs.stored }}
     env:
       FACTORY_KEY: ${{ secrets.FACTORY_KEY }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -109,8 +111,8 @@ jobs:
           pip install -q "yt-dlp[default]" requests "bgutil-ytdlp-pot-provider==$BGUTIL_VERSION"
           python factory/factory.py plan --urls "$URLS" --runners "$RUNNERS" --minutes "$MINUTES"
 
-      - name: Hand the audio to the runners
-        if: steps.plan.outputs.count != '' && steps.plan.outputs.count != '0'
+      - name: Hand the audio to the runners (and to later runs)
+        if: always() && steps.plan.outputs.stored != '' && steps.plan.outputs.stored != '0'
         uses: actions/upload-artifact@v4
         with:
           name: audio

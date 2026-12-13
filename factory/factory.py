@@ -350,7 +350,7 @@ def prefetch(vids, lines, extra=()):
     touch YouTube: four runners using the same cookies from four addresses at once got them revoked within hours.
     Videos already there (left by an earlier run) aren't downloaded again; unusable videos are rejected. While the
     cookies still work, it then downloads `extra` videos for later runs (cookies only last hours). Returns the
-    videos of `vids` that are ready, in order."""
+    videos of `vids` that are ready, in order, and how many `extra` videos it downloaded."""
     import upload
 
     chain = fetch.Chain(upload.status(), ignore_rest=True, log=log)
@@ -418,7 +418,7 @@ def prefetch(vids, lines, extra=()):
         upload.save_status(list(chain.rows.values()))
     except Exception as e:  # noqa: BLE001
         log(f'could not save the download chain state: {e}')
-    return ready
+    return ready, pooled
 
 
 def plan(urls, runners, minutes):
@@ -434,13 +434,14 @@ def plan(urls, runners, minutes):
         lines.append(f'AI: {fixed} waiting scene(s) named and translated now; {left if left is not None else "?"} still waiting.')
     if urls.strip():
         lines.append(f'Pasted links: {len(fetch.split_urls(urls))}')
-        ready = prefetch(fetch.split_urls(urls), lines)
+        ready, _ = prefetch(fetch.split_urls(urls), lines)
         jobs = [{'part': 1, 'ids': ' '.join(ready), 'budget': 45, 'auto': False}] if ready else []
         timeout = 75
     else:
-        runners = max(1, min(int(runners), 10))
+        runners = max(0, min(int(runners), 10))  # 0: only download videos for later runs, while the cookies work
         minutes = max(20, min(int(minutes), 300))
         want = find.videos_per_runner(minutes) * runners
+        more = want or find.videos_per_runner(minutes) * 4  # the extra batch downloaded for later runs
         pool = pool_entries()
         found, notes = find.gather(find.load_sources(), log=log)
         entries = pool + found  # the pool first: a video both listed and downloaded counts as downloaded
@@ -464,20 +465,20 @@ def plan(urls, runners, minutes):
         good = find.apply_scores(cands, scores)
         keep = {e['id'] for e in good}
         drop_from_pool(e['id'] for e in pool if e['id'] not in keep)  # made, rejected, or not famous and funny enough
-        from_pool = find.best_first([e for e in good if e.get('pool')])
-        new = find.pick([e for e in good if not e.get('pool')], skip, max(0, want - len(from_pool)) + want)
-        picked = from_pool + new[:max(0, want - len(from_pool))]
-        extra = new[len(picked) - len(from_pool):]  # downloaded for later runs while the cookies work
+        from_pool = find.best_first([e for e in good if e.get('pool')])[:want]
+        new = find.pick([e for e in good if not e.get('pool')], skip, want - len(from_pool) + more)
+        picked = from_pool + new[:want - len(from_pool)]
+        extra = new[want - len(from_pool):]  # downloaded for later runs while the cookies work
         lines.append(f'{len(pool)} video(s) left by earlier runs, {len(from_pool)} still wanted. '
                      f'Listed {len(ids)} videos ({len(skip)} already made or rejected); {len(cands)} with '
                      f'{find.MIN_VIEWS:,}+ views (or views unknown); the AI rated {len(scores)} and '
                      f'{sum(1 for s in scores.values() if s >= find.MIN_SCORE)} scored {find.MIN_SCORE}+ for "very famous and funny".')
         lines += ['- ' + n for n in notes]
-        if not picked:
+        if not picked and not extra:
             raise SystemExit('No new clips found: add searches or channels to factory/sources.json.')
-        ready = prefetch([e['id'] for e in picked], lines, extra=[e['id'] for e in extra])
+        ready, pooled = prefetch([e['id'] for e in picked], lines, extra=[e['id'] for e in extra])
         by_id = {e['id']: e for e in picked}
-        parts = find.split(ready, find.runners_for(len(ready), runners, minutes))
+        parts = find.split(ready, find.runners_for(len(ready), runners, minutes)) if runners else []
         jobs = [{'part': i + 1, 'ids': ' '.join(p), 'budget': minutes, 'auto': True} for i, p in enumerate(parts)]
         timeout = minutes + 35
         for i, p in enumerate(parts):
@@ -485,7 +486,8 @@ def plan(urls, runners, minutes):
                 f"[{(by_id[v].get('title') or v)[:60].replace('[', '(').replace(']', ')')}](https://www.youtube.com/watch?v={v})"
                 + (f" ({by_id[v]['score']}/10)" if 'score' in by_id[v] else '') for v in p))
     got = sum(len(j['ids'].split()) for j in jobs)
-    out = {'matrix': json.dumps({'include': jobs}), 'timeout': str(timeout), 'count': str(got)}
+    stored = len(pool_entries())  # all the audio handed on (artifact "audio"): this run's and later runs'
+    out = {'matrix': json.dumps({'include': jobs}), 'timeout': str(timeout), 'count': str(got), 'stored': str(stored)}
     path = os.environ.get('GITHUB_OUTPUT')
     if path:
         with open(path, 'a', encoding='utf-8') as f:
@@ -497,6 +499,16 @@ def plan(urls, runners, minutes):
             f.write('## Plan\n\n' + '\n'.join(lines) + '\n')
     log('\n'.join(lines))
     log(json.dumps(out, indent=1))
+    if not urls.strip() and not runners:
+        lines_done = f'Download only: {pooled} video(s) downloaded for later runs; {stored} kept in all.'
+        log(lines_done)
+        if summary:
+            with open(summary, 'a', encoding='utf-8') as f:
+                f.write('\n' + lines_done + '\n')
+        if not pooled:
+            print('::error::No video could be downloaded. See the summary.')
+            return 1
+        return 0
     if not got:
         print('::error::No video could be downloaded, so no runner was started. See the summary.')
         return 1

@@ -125,6 +125,7 @@ class Chain:
         self.rows = {}
         self.log = log
         self.cookies_dead = False  # yt-dlp said the YT_COOKIES were rotated or expired
+        self.skip = set()  # methods not to try again in this run
 
     def _resting(self, name):
         until = (self.state.get(name) or {}).get('until') or 0
@@ -148,6 +149,9 @@ class Chain:
         """The video's details (yt-dlp -J) and the method that got them."""
         tried = []
         for m in methods():
+            if m['name'] in self.skip:
+                tried.append(f"{m['name']}: skipped")
+                continue
             if not self.ignore_rest and self._resting(m['name']):
                 tried.append(f"{m['name']}: resting")
                 continue

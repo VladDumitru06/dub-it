@@ -361,6 +361,8 @@ def prefetch(jobs, lines):
                 got += 1
                 streak = 0
                 log(f'  {vid}: downloaded ({m["label"]})')
+                if m.get('cookies') and (chain.rows.get('dl:pot') or {}).get('failed'):
+                    chain.skip.add('dl:pot')  # GitHub's address is blocked without cookies: don't ask YouTube twice a video
             except fetch.VideoError as e:
                 shutil.rmtree(d, ignore_errors=True)
                 rejected.append(f'{vid} ({str(e)[:80]})')

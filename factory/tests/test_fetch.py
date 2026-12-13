@@ -85,6 +85,17 @@ class Usable(unittest.TestCase):
             self.assertIn(word, fetch.usable({**self.ok, **change}, 600), change)
 
 
+class Skip(unittest.TestCase):
+    def test_a_skipped_method_is_not_tried(self):
+        chain = fetch.Chain({}, ignore_rest=True, log=lambda *a: None)
+        chain.skip.add('dl:pot')
+        with mock.patch.object(fetch, '_ytdlp') as run, mock.patch.dict(os.environ, {'YT_COOKIES': ''}):
+            with self.assertRaises(fetch.Blocked) as e:
+                chain.info('abcdefghijk')
+            run.assert_not_called()
+        self.assertIn('dl:pot: skipped', str(e.exception))
+
+
 class Prefetched(unittest.TestCase):
     def test_a_downloaded_video(self):
         with tempfile.TemporaryDirectory() as root:

@@ -28,7 +28,7 @@ Live: https://dub-it.pages.dev · Health check: https://dub-it.pages.dev/api/hea
 ## Making scenes by hand
 
 GitHub → Actions → **Make scenes** → Run workflow:
-- **Leave the links empty** to let the factory find clips itself: **very famous, funny scenes** (`factory/sources.json`: Movieclips' most viewed uploads and searches for famous sitcoms and comedy films; clips under 1M views are dropped and the AI keeps only titles it rates 7+/10). "runners" is how many machines work at most (default 4), and "minutes" is how long each one works (default 100). About 50 clips per default run.
+- **Leave the links empty** to let the factory find clips itself: **very famous, funny scenes** (`factory/sources.json`: Movieclips' most viewed uploads and searches for famous sitcoms and comedy films; clips under 1M views are dropped and the AI keeps only titles it rates 7+/10). "runners" is how many machines work at most (default 4), and "minutes" is how long each one works (default 100). About 50 clips per default run. **runners 0 = download only**: right after new cookies, it saves about 68 clips' audio for the next runs (kept 3 days) without waiting for a run in progress.
 - **Or paste one or more YouTube links**, separated by spaces. One machine makes those.
 
 Each clip takes about 7–10 minutes. The run's summary page lists every new scene with a link to `dev.html?scene=<id>`. A video that gives no scene is remembered as rejected, with the reason. Scenes saved while the AI was busy wait as `ai` and get their names and Romanian on the next run.

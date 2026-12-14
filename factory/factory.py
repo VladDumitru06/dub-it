@@ -185,7 +185,7 @@ def process(vid, chain, work, rep):
     if why:
         out.append('- windows turned down: ' + ', '.join(f'{cut.REASONS.get(k, k)} ×{n}' for k, n in sorted(why.items(), key=lambda x: -x[1])))
     if not good:
-        raise Reject('no scene: ' + (max(why, key=why.get) if why else 'no windows of 20-75 s with pauses at both ends'))
+        raise Reject('no scene: ' + (max(why, key=why.get) if why else 'no windows of 20-75 s (120 s with 5+ roles) with pauses at both ends'))
     out.append(f'- {len(good)} possible scene(s)')
 
     tries = {'roformer': 0}
@@ -451,17 +451,19 @@ def plan(urls, runners, minutes):
             skip.update(kn.get('used', []))
             skip.update(kn.get('rejected', []))
         cands = find.candidates(entries, skip)
-        scores = {}
+        scores, casts = {}, {}
         for k in range(0, min(len(cands), 2000), 100):  # the AI rates the titles: very famous and funny
             chunk = cands[k:k + 100]
             try:
-                got = upload.rate([e.get('title') or '' for e in chunk])
+                got, cast = upload.rate([e.get('title') or '' for e in chunk])
             except Exception as e:  # noqa: BLE001 — no rating: go by views only
                 log(f'  rating failed: {e}')
-                got = None
+                got, cast = None, None
             if got:
                 scores.update({e['id']: s for e, s in zip(chunk, got)})
-        good = find.apply_scores(cands, scores)
+            if got and cast and len(cast) == len(chunk):
+                casts.update({e['id']: c for e, c in zip(chunk, cast) if isinstance(c, int) and c > 0})
+        good = find.apply_scores(cands, scores, casts)
         low = [(v, f'not famous and funny enough ({s}/10 from the AI)') for v, s in scores.items() if s < find.MIN_SCORE]
         try:  # remembered as rejected, so the same titles aren't rated again every run (the AI has a daily limit)
             upload.reject_many(low)
@@ -476,7 +478,8 @@ def plan(urls, runners, minutes):
         lines.append(f'{len(pool)} video(s) left by earlier runs, {len(from_pool)} still wanted. '
                      f'Listed {len(ids)} videos ({len(skip)} already made or rejected); {len(cands)} with '
                      f'{find.MIN_VIEWS:,}+ views (or views unknown); the AI rated {len(scores)} and '
-                     f'{sum(1 for s in scores.values() if s >= find.MIN_SCORE)} scored {find.MIN_SCORE}+ for "very famous and funny".')
+                     f'{sum(1 for s in scores.values() if s >= find.MIN_SCORE)} scored {find.MIN_SCORE}+ for "very famous and funny"; '
+                     f'{sum(1 for e in good if (e.get("cast") or 0) >= find.BIG_CAST)} of those with {find.BIG_CAST}+ people talking (they go first).')
         lines += ['- ' + n for n in notes]
         if not picked and not extra:
             raise SystemExit('No new clips found: add searches or channels to factory/sources.json.')

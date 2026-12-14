@@ -27,7 +27,7 @@ class Find(unittest.TestCase):
         self.assertTrue(good)
         for w in good:
             self.assertGreaterEqual(w['b'] - w['a'], cut.MIN_WIN)
-            self.assertLessEqual(w['b'] - w['a'], cut.MAX_WIN)
+            self.assertLessEqual(w['b'] - w['a'], cut.MAX_WIN, 'two roles: 75 s at most')
             self.assertEqual(w['roles'], 2)
         self.assertEqual(good, sorted(good, key=lambda w: -w['score']))
 
@@ -150,6 +150,26 @@ class Find(unittest.TestCase):
         self.assertTrue(good)
         self.assertTrue(all('mix' not in w and 'same' not in w for w in good))
 
+    def test_a_big_cast_may_run_longer(self):
+        lines = talk('ABCDEF', 44)  # six people, 2.7 s a line: about 119 s
+        good, why = cut.find(lines, turns_of(lines), 125)
+        longest = max(w['b'] - w['a'] for w in good)
+        self.assertGreater(longest, cut.MAX_WIN, 'six roles: longer than 75 s is fine')
+        self.assertLessEqual(longest, cut.BIG_WIN)
+        self.assertTrue(all(w['roles'] >= cut.BIG_ROLES for w in good if w['b'] - w['a'] > cut.MAX_WIN))
+        two = talk('AB', 44)
+        good, why = cut.find(two, turns_of(two), 125)
+        self.assertTrue(all(w['b'] - w['a'] <= cut.MAX_WIN for w in good))
+        self.assertIn('long', why)
+
+    def test_ten_roles_but_not_eleven(self):
+        ten = talk('ABCDEFGHIJ', 30, line=1.5, gap=0.6)
+        good, _ = cut.find(ten, turns_of(ten), 70)
+        self.assertEqual(max(w['roles'] for w in good), 10)
+        eleven = talk('ABCDEFGHIJK', 33, line=1.5, gap=0.6)
+        _, why = cut.find(eleven, turns_of(eleven), 75)
+        self.assertIn('speakers' if cut.MAX_SPEAKERS < 11 else 'many_roles', why)
+
     def test_unlabelled_words(self):
         lines = talk('AB', 20)
         lines[3]['spk'] = None
@@ -175,6 +195,15 @@ class Pick(unittest.TestCase):
         chosen = cut.pick(self.good, accept=lambda w: w is not best)
         self.assertNotIn(best, chosen)
         self.assertTrue(chosen)
+
+    def test_the_most_roles_first(self):
+        small = {'a': 0, 'b': 30, 'roles': 2, 'score': 9}
+        big = {'a': 40, 'b': 100, 'roles': 5, 'score': 3}
+        bigger = {'a': 110, 'b': 160, 'roles': 6, 'score': 1}
+        self.assertEqual(cut.pick([small, big, bigger], limit=1), [bigger])
+        self.assertEqual(cut.pick([small, big], limit=2), [big, small])
+        three = {'a': 40, 'b': 70, 'roles': 3, 'score': 3}
+        self.assertEqual(cut.pick([small, three], limit=1), [small], 'under 4 roles: by score')
 
     def test_tries_are_limited(self):
         seen = []

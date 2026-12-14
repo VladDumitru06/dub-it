@@ -16,6 +16,8 @@ MAX_SECONDS = 330   # longer ones take too long on a 2-core runner (about 3-4x t
 MINUTES_PER_VIDEO = 7
 MIN_VIEWS = 1_000_000  # "very famous": a clip seen by fewer people is dropped (when YouTube says how many)
 MIN_SCORE = 7          # the AI's 0-10 for "very famous and funny dialogue scene" (POST /api/factory/rate)
+BIG_CAST = 5           # the AI guesses this many people talk or more: such clips go first (rooms have up to 10
+                       # players, and scenes for 5+ are rare)
 
 # Not a scene from the film or show itself, or mostly music (music leaks into the voice track)
 BAD_TITLE = re.compile(
@@ -64,24 +66,31 @@ def candidates(entries, skip):
     return out
 
 
-def apply_scores(entries, scores):
-    """Puts the AI's scores on the entries ({id: score}) and keeps those scoring MIN_SCORE or more. Entries the AI
-    didn't rate stay (its answer may have failed for that batch)."""
+def apply_scores(entries, scores, cast=None):
+    """Puts the AI's scores ({id: score}) and its guess of how many people talk ({id: n}) on the entries, and keeps
+    those scoring MIN_SCORE or more. Entries the AI didn't rate stay (its answer may have failed for that batch)."""
     for e in entries:
         if e['id'] in scores:
             e['score'] = scores[e['id']]
+        if cast and cast.get(e['id']):
+            e['cast'] = cast[e['id']]
     return [e for e in entries if e.get('score', MIN_SCORE) >= MIN_SCORE]
+
+
+def rank(e):
+    """Sort key, best last: a big cast (BIG_CAST+ people, as the AI guessed), then the AI score, then views."""
+    return (1 if (e.get('cast') or 0) >= BIG_CAST else 0, e.get('score', -1), e.get('views') or 0)
 
 
 def pick(entries, skip, n, rng=random):
     """Up to n videos, taking from each source in turn so one channel or search doesn't fill the batch; within a
-    source the best first (AI score, then views; ties at random)."""
+    source the best first (see rank; ties at random)."""
     groups = {}
     for e in candidates(entries, skip):
         groups.setdefault(e.get('src', '?'), []).append(e)
     for g in groups.values():
         rng.shuffle(g)
-        g.sort(key=lambda e: (e.get('score', -1), e.get('views') or 0))  # best last: pop() takes it
+        g.sort(key=rank)  # best last: pop() takes it
     order = list(groups)
     rng.shuffle(order)
     out = []
@@ -93,8 +102,8 @@ def pick(entries, skip, n, rng=random):
 
 
 def best_first(entries):
-    """Highest AI score first, then the most views."""
-    return sorted(entries, key=lambda e: (e.get('score', -1), e.get('views') or 0), reverse=True)
+    """Big casts first, then the highest AI score, then the most views."""
+    return sorted(entries, key=rank, reverse=True)
 
 
 def runners_for(videos, runners, minutes):
@@ -132,7 +141,8 @@ def _entries(raw, src, need_scene_word):
 
 
 def gather(sources, rng=random, searches=None, log=print):
-    """Lists candidates from every channel (a random stretch of its uploads) and from a random set of searches."""
+    """Lists candidates from every channel (a random stretch of its uploads) and from a random set of searches,
+    plus a random set of the big-cast searches (scenes where many people talk)."""
     found, notes = [], []
     for ch in sources.get('channels', []):
         start = ch.get('start') or rng.randint(1, max(1, ch.get('depth', 1000)))  # 'start': a fixed list (popular)
@@ -146,8 +156,10 @@ def gather(sources, rng=random, searches=None, log=print):
     queries = list(sources.get('searches', []))
     rng.shuffle(queries)
     searches = searches or sources.get('searches_per_run', 14)
+    big = list(sources.get('big_searches', []))
+    rng.shuffle(big)
     per = sources.get('search_results', 30)
-    for q in queries[:searches]:
+    for q in queries[:searches] + big[:sources.get('big_searches_per_run', 0)]:
         try:
             raw = _flat(f'ytsearch{per}:{q}')
             found += _entries(raw, 'search: ' + q, True)

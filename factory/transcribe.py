@@ -76,7 +76,7 @@ def speakers(audio, step=None):
     seg = getattr(pipe, '_segmentation', None)
     if seg is not None and hasattr(seg, 'step'):
         seg.step = min(step or DIAR_STEP, seg.duration / 2)  # in seconds (pyannote: segmentation_step x duration)
-    out = pipe({'waveform': torch.from_numpy(np.ascontiguousarray(audio))[None], 'sample_rate': SR}, min_speakers=2, max_speakers=10)
+    out = pipe({'waveform': torch.from_numpy(np.ascontiguousarray(audio))[None], 'sample_rate': SR}, min_speakers=2, max_speakers=14)
 
     def turns(annotation):
         return [(float(t.start), float(t.end), str(label)) for t, _, label in annotation.itertracks(yield_label=True)]

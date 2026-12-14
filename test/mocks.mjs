@@ -175,7 +175,7 @@ export function fakeAnswer(system, user) {
   }
   if (/Rate each one from 0 to 10/.test(system)) { // clip rating: sitcoms high, songs low, the rest middling
     return user.split('\n').map((l) => /^(\d+)\. (.*)$/.exec(l)).filter(Boolean)
-      .map(([, n, t]) => `${n}. ${/song|trailer/i.test(t) ? 1 : /friends|office/i.test(t) ? '9/10' : 5}`).join('\n');
+      .map(([, n, t]) => `${n}. ${/song|trailer/i.test(t) ? 1 : /friends|office/i.test(t) ? '9/10 6' : 5}`).join('\n'); // Friends: 6 people
   }
   return 'ok';
 }

@@ -46,8 +46,10 @@ def known(ids):
 
 
 def rate(titles):
-    """The AI's 0-10 per title for 'very famous and funny dialogue scene', or None when it is busy."""
-    return _call('POST', '/api/factory/rate', json={'titles': titles}, timeout=90).get('scores')
+    """(scores, cast): the AI's 0-10 per title for 'very famous and funny dialogue scene' and its guess of how many
+    people talk (a list with None where it didn't say), or (None, None) when it is busy."""
+    r = _call('POST', '/api/factory/rate', json={'titles': titles}, timeout=90)
+    return r.get('scores'), r.get('cast')
 
 
 def redo_ai(limit=2):

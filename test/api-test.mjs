@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mockD1, mockR2, mockAI, mockFetch } from './mocks.mjs';
 import { handle, VERSION } from '../lib/api.js';
 import { parseRange, roleFlags, pickScene } from '../lib/scenes.js';
-import { parseNames, parseNumbered, shortName, checkScene, voiceHints, earlierHints, parseScores } from '../lib/factory-api.js';
+import { parseNames, parseNumbered, shortName, checkScene, voiceHints, earlierHints, parseScores, parseRatings } from '../lib/factory-api.js';
 
 const net = mockFetch();
 globalThis.fetch = net.fetch; // the other AI services are fake too: no network
@@ -360,6 +360,8 @@ let sceneId;
   assert.equal(parseScores('1. 7\n2. eleven', 2), null);
   assert.equal(parseScores('1. 7\n2. 11', 2), null, '0-10 only');
   assert.equal(parseScores('1. 7', 2), null, 'every title');
+  assert.deepEqual(parseRatings('1. 7 3\n2. 10/10, 8 people\n3. 2', 3), { scores: [7, 10, 2], cast: [3, 8, null] });
+  assert.deepEqual(parseRatings('1. 9 - 0', 1).cast, [null], 'no one talking makes no sense: unknown');
 
   const e = newEnv();
   const titles = ['Friends: Ross Cheats on Rachel (Season 3 Clip) | TBS', 'Sing (2016) - Shake It Off Song Scene', 'The Boy Next Door (1/10) Movie CLIP'];
@@ -368,6 +370,7 @@ let sceneId;
   r = await call(e, 'POST', '/api/factory/rate', { headers: auth, body: { titles } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body.scores, [9, 1, 5]);
+  assert.deepEqual(r.body.cast, [6, null, null], 'how many people talk, when the AI says');
   const p = e.AI.prompts.at(-1);
   assert.match(p.user, /^1\. Friends: Ross Cheats/);
   r = await call(e, 'POST', '/api/factory/rate', { headers: auth, body: { titles: [] } });

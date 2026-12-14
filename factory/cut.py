@@ -1,4 +1,5 @@
-"""Finding scenes in a video's lines: windows of 20-75 s with a good back-and-forth (PLAN.md section 8).
+"""Finding scenes in a video's lines: windows of 20-75 s (up to 120 s with 5+ roles) with a good back-and-forth
+(PLAN.md section 8).
 Pure Python, tested in factory/tests.
 
 A scene needs at least 2 "roles" (speakers with 2+ lines or 3+ s of speech), because a room gets scenes with at
@@ -10,13 +11,16 @@ from lines import cos, union_seconds, overlap_seconds
 
 MIN_WIN = 20.0
 MAX_WIN = 75.0
+BIG_WIN = 120.0     # a window with BIG_ROLES+ roles may run this long: rooms have up to 10 players, and a big
+BIG_ROLES = 5       # cast needs more time for everyone to speak
 PAUSE = 0.5         # a scene starts and ends in a pause at least this long
 PAD = 0.4           # silence kept before the first line and after the last
 ROLE_LINES = 2
 ROLE_SECONDS = 3.0
 MIN_ROLES = 2
-MAX_ROLES = 8
-MAX_SPEAKERS = 10
+MAX_ROLES = 10      # rooms have up to 10 players (Vlad, 2026-12-14)
+MAX_SPEAKERS = 14
+FIRST_ROLES = 4     # pick() takes the window with the most roles first when it has at least this many
 MAX_SHARE = 0.70    # nobody may have more than this share of the lines
 MIN_SPEECH = 0.35   # share of the window with someone talking
 MAX_OVERLAP = 0.10  # share of the speech time with two people talking at once
@@ -33,6 +37,7 @@ SAME_SIM = 0.55     # two roles whose voices are more alike than this = one pers
 REASONS = {
     'unlabelled': 'words without a speaker',
     'cut_off': 'starts or ends mid-sentence',
+    'long': f'over {MAX_WIN:g} s with fewer than {BIG_ROLES} roles',
     'speakers': f'more than {MAX_SPEAKERS} speakers',
     'few_roles': f'fewer than {MIN_ROLES} roles (speakers with {ROLE_LINES}+ lines or {ROLE_SECONDS:g}+ s)',
     'many_roles': f'more than {MAX_ROLES} roles',
@@ -96,7 +101,7 @@ def candidates(lines, duration):
             b = min(duration, end_so_far[j] + min(PAD, max(0.0, gap_after[j]) if j == n - 1 else gap_after[j] / 2))
             if b - a < MIN_WIN:
                 continue
-            if b - a > MAX_WIN:
+            if b - a > BIG_WIN:
                 break
             yield i, j, a, b
 
@@ -117,6 +122,8 @@ def evaluate(seg, turns, a, b, voices=None):
         return 'few_roles', info
     if len(roles) > MAX_ROLES:
         return 'many_roles', info
+    if length > MAX_WIN + 1e-9 and len(roles) < BIG_ROLES:
+        return 'long', info
     info['share'] = round(max(count.values()) / len(seg), 3)
     if info['share'] > MAX_SHARE:
         return 'share', info
@@ -171,11 +178,21 @@ def overlaps(w, taken):
     return any(w['a'] < t['b'] and t['a'] < w['b'] for t in taken)
 
 
+def big_first(good):
+    """The window with the most roles first (the best scoring of them), when that is FIRST_ROLES or more: scenes
+    for big groups are rare. Then the rest as they were."""
+    most = max((w.get('roles', 0) for w in good), default=0)
+    if most < FIRST_ROLES:
+        return list(good)
+    top = next(w for w in good if w.get('roles', 0) == most)
+    return [top] + [w for w in good if w is not top]
+
+
 def pick(good, accept=lambda w: True, limit=MAX_SCENES, max_tries=8):
-    """Best windows first, never overlapping. `accept(w)` can still turn one down (the voice-leak test); then the
-    next best is tried, up to `max_tries` tests."""
+    """Best windows first (the one with the most roles before all, see big_first), never overlapping. `accept(w)`
+    can still turn one down (the voice-leak test); then the next best is tried, up to `max_tries` tests."""
     taken, tries = [], 0
-    for w in good:
+    for w in big_first(good):
         if len(taken) >= limit or tries >= max_tries:
             break
         if overlaps(w, taken):

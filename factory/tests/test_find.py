@@ -70,6 +70,17 @@ class FamousAndFunny(unittest.TestCase):
         self.assertEqual(got, ['v0000000003', 'v0000000001', 'v0000000004'], 'score first, then views')
 
 
+    def test_big_casts_first(self):
+        es = [E(f'v{k:010d}', src='s') for k in range(4)]
+        for k, e in enumerate(es):
+            e['score'], e['views'] = [10, 7, 9, 8][k], 1e6
+        kept = find.apply_scores(es, {}, {'v0000000001': 6, 'v0000000003': 2})
+        self.assertEqual(kept[1]['cast'], 6)
+        got = [e['id'] for e in find.pick(kept, set(), 4, rng=random.Random(1))]
+        self.assertEqual(got, ['v0000000001', 'v0000000000', 'v0000000002', 'v0000000003'], '6 people talking: first')
+        self.assertEqual([e['id'] for e in find.best_first(kept)][0], 'v0000000001')
+
+
 class Pool(unittest.TestCase):
     def test_best_first(self):
         es = [{'id': 'a', 'score': 8, 'views': 1}, {'id': 'b', 'score': 9, 'views': 1}, {'id': 'c', 'score': 8, 'views': 5},
@@ -102,6 +113,10 @@ class Sources(unittest.TestCase):
             self.assertTrue(ch['url'].startswith('https://www.youtube.com/'))
         self.assertEqual(len(s['searches']), len(set(s['searches'])))
         self.assertGreaterEqual(len(s['searches']), s['searches_per_run'])
+        both = s['searches'] + s['big_searches']
+        self.assertEqual(len(both), len(set(both)), 'no search twice')
+        self.assertGreaterEqual(len(s['big_searches']), s['big_searches_per_run'])
+        self.assertTrue(all('scene' in q for q in s['big_searches']), 'titles must say scene, so ask for scenes')
 
 
 if __name__ == '__main__':

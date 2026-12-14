@@ -23,6 +23,7 @@ const LS = {
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'disabled' || k === 'hidden') { el[k] = !!v; continue; } // disabled: 0 must not disable
     if (v === null || v === undefined || v === false) continue;
     if (k === 'class') el.className = v;
     else if (k === 'style') el.style.cssText = v;
@@ -32,6 +33,10 @@ function h(tag, attrs, ...kids) {
   }
   for (const k of kids.flat(5)) if (k !== null && k !== undefined && k !== false) el.append(k.nodeType ? k : String(k));
   return el;
+}
+// Replaces el's children like h() fills them: arrays are flattened, null/false are skipped.
+function put(el, ...kids) {
+  el.replaceChildren(...kids.flat(5).filter((k) => k !== null && k !== undefined && k !== false).map((k) => (k.nodeType ? k : String(k))));
 }
 let toastTimer;
 function toast(msg) {
@@ -417,12 +422,12 @@ function lobbyScreen() {
   function update() {
     const x = st();
     const n = x.players.length;
-    players.replaceChildren(h('h2', {}, `Jucători (${n})`), playerList(x.roundNo > 0, true),
+    put(players, h('h2', {}, `Jucători (${n})`), playerList(x.roundNo > 0, true),
       isHost() && x.roundNo > 0 ? h('button', { class: 'btn ghost slim', onclick: () => act('reset-scores') }, 'Pune punctele pe zero') : null);
     const scenes = fit ? fit[Math.max(2, n)] || 0 : null;
     fitEl.textContent = scenes === null ? '' : n > 8 ? '' : `Scene pentru ${plural(Math.max(2, n), 'jucător', 'jucători')}: ${scenes}`;
     const busy = x.picking && Date.now() - x.picking < 30000;
-    bottom.replaceChildren(isHost()
+    put(bottom, isHost()
       ? h('button', { class: 'btn primary', disabled: n < 2 || scenes === 0 || busy, onclick: () => { unlock(); act('start'); } },
         busy ? 'Aleg o scenă…' : n < 2 ? 'Mai trebuie un jucător' : scenes === 0 ? `Nu sunt încă scene pentru ${n} jucători` : '▶ Începe')
       : h('div', { class: 'card wait' }, h('div', { class: 'spinner' }), `Așteaptă ca ${player(x.hostId).name} să înceapă.`));
@@ -446,7 +451,7 @@ function castScreen() {
         h('b', { style: `color:${charColor(scene, c)}` }, charName(scene, c))));
       const played = new Set(Object.values(x.cast));
       const others = scene.chars.map((c, i) => i).filter((i) => !played.has(i)).map((i) => charName(scene, i));
-      body.replaceChildren(
+      put(body, 
         m && m.inRound ? [
           h('div', { class: 'card center stack you' },
             h('div', { class: 'muted' }, 'Tu ești'),
@@ -460,7 +465,7 @@ function castScreen() {
         h('div', { class: 'card' }, h('h2', {}, 'Distribuția'), h('ul', { class: 'cast' }, castLines),
           others.length ? h('p', { class: 'small muted' }, `Cu vocea originală: ${others.join(', ')}`) : null));
     }
-    hostBox.replaceChildren(isHost()
+    put(hostBox, isHost()
       ? [h('button', { class: 'btn primary', onclick: () => { unlock(); actRound('go'); } }, '▶ Începem'),
         h('div', { class: 'row' },
           h('button', { class: 'btn', disabled: !!st().picking, onclick: () => actRound('reroll') }, '🎲 Altă scenă'),
@@ -622,19 +627,19 @@ function recordScreen() {
     const tk = takes();
     const l = current !== null ? scene.lines[current] : null;
     const k = lines.indexOf(current) + 1;
-    lineCard.replaceChildren(
+    put(lineCard, 
       h('div', { class: 'muted small' }, `Replica ${k} din ${lines.length}`),
       h('div', { class: 'bigline', style: `border-color:${charColor(scene, myChar)}` }, l ? l.text : ''));
     const btn = (cls, label, fn, dis) => h('button', { class: 'btn ' + cls, disabled: !!dis, onclick: fn }, label);
-    if (mode === 'load') actions.replaceChildren(h('p', { class: 'muted center' }, 'Se încarcă…'));
-    else if (mode === 'rec') actions.replaceChildren(btn('', '⏹ Oprește', () => { stopAll(); mode = 'idle'; update(); }));
+    if (mode === 'load') put(actions, h('p', { class: 'muted center' }, 'Se încarcă…'));
+    else if (mode === 'rec') put(actions, btn('', '⏹ Oprește', () => { stopAll(); mode = 'idle'; update(); }));
     else if (mode === 'review') {
-      actions.replaceChildren(
+      put(actions, 
         h('div', { class: 'row' }, btn('', '🔁 Încă o dată', () => { stopAll(); record(); }), btn('primary', '✅ Bună, mai departe', keep)),
         btn('slim ghost', '▶ Ascult-o iar', () => { unlock(); review(); }));
-    } else if (mode === 'play') actions.replaceChildren(btn('', '■ Stop', () => { stopAll(); mode = 'idle'; update(); }));
-    else actions.replaceChildren(btn('primary rec', tk[current] ? '🎙 Înregistrează din nou' : '🎙 Înregistrează', record));
-    list.replaceChildren(...lines.map((i, n) => {
+    } else if (mode === 'play') put(actions, btn('', '■ Stop', () => { stopAll(); mode = 'idle'; update(); }));
+    else put(actions, btn('primary rec', tk[current] ? '🎙 Înregistrează din nou' : '🎙 Înregistrează', record));
+    put(list, ...lines.map((i, n) => {
       const t = tk[i];
       const icon = !t ? '⚪' : t.status === 'up' ? '⏳' : t.status === 'err' ? '⚠️' : '🟢';
       return h('li', { class: i === current ? 'on' : '', onclick: () => {
@@ -645,7 +650,7 @@ function recordScreen() {
     }));
     const done = lines.every((i) => tk[i]);
     const uploaded = lines.every((i) => tk[i] && tk[i].status === 'ok');
-    footer.replaceChildren(done ? [
+    put(footer, done ? [
       h('div', { class: 'row' },
         btn('', '▶ Ascultă tot', hearAll, mode === 'rec' || mode === 'play'),
         btn('cyan', uploaded ? '📤 Trimite' : '⏳ Se trimit înregistrările…', () => { stopAll(); actRound('submit'); }, !uploaded || mode === 'rec')),
@@ -671,10 +676,10 @@ function waitScreen() {
     h('div', { class: 'card' }, h('h2', {}, 'Cine a terminat'), list), bottom);
   function update() {
     const r = R();
-    list.replaceChildren(...r.players.map((id) => h('li', {}, h('span', { class: 'dot', style: `background:${player(id).color}` }),
+    put(list, ...r.players.map((id) => h('li', {}, h('span', { class: 'dot', style: `background:${player(id).color}` }),
       h('span', { class: 'nm' }, player(id).name), h('span', {}, r.submitted.includes(id) ? '✅ gata' : r.watched.includes(id) ? '🎙 înregistrează' : '👀 se uită'))));
     const missing = r.players.filter((id) => !r.submitted.includes(id));
-    bottom.replaceChildren(
+    put(bottom, 
       inRound ? h('button', { class: 'btn', onclick: () => actRound('unsubmit') }, '↩ Mă răzgândesc') : null,
       isHost() && missing.length && r.submitted.length
         ? confirmBtn('btn ghost', `⏩ Începe fără ${missing.map((id) => player(id).name).join(', ')}`, 'Apasă încă o dată ca să pornești premiera', () => actRound('force'))
@@ -734,7 +739,7 @@ function premiereScreen() {
     const mineG = (m && m.guesses) || {};
     const others = x.actors.filter((a) => a !== myId());
     const inRound = m && m.inRound;
-    guesses.replaceChildren(
+    put(guesses, 
       inRound && x.actors.includes(myId()) ? h('div', { class: 'card center small' }, 'Emoția ta a fost ', h('b', {}, `${m.emotion.emoji} ${m.emotion.name}`), '. Vezi dacă o ghicesc ceilalți!') : null,
       inRound ? others.map((a) => h('div', { class: 'card stack guess' },
         h('div', {}, 'Ce emoție a jucat ', h('b', { style: `color:${player(a).color}` }, player(a).name),
@@ -743,7 +748,7 @@ function premiereScreen() {
           class: 'btn choice' + (mineG[a] === e.id ? ' on' : ''), onclick: () => actRound('guess', { actor: a, emotion: e.id }),
         }, h('span', { class: 'em' }, e.emoji), e.name))))) : h('p', { class: 'muted center' }, 'Uită-te la premieră. Intri de la scena următoare.'));
     const done = x.players.filter((v) => x.actors.every((a) => a === v || ((x.guessed[v] || []).includes(a))));
-    bottom.replaceChildren(
+    put(bottom, 
       h('p', { class: 'muted small center' }, `Au ghicit tot: ${done.length} din ${x.players.length}`),
       isHost() ? confirmBtn('btn ghost', '🏁 Arată rezultatele', 'Apasă încă o dată (unii n-au ghicit tot)', () => actRound('force')) : null);
   }
@@ -757,7 +762,7 @@ function revealScreen() {
   const bottom = h('div', { class: 'stack' });
   let pp = null;
   const el = h('div', { class: 'wrap stack' }, topBar(), h('h1', { class: 'center' }, '🏁 Rezultate'), body, replay, bottom);
-  replay.append(h('button', { class: 'btn slim ghost', onclick: () => { pp = premierePlayer(R()); replay.replaceChildren(pp.el); } }, '▶ Revezi premiera'));
+  replay.append(h('button', { class: 'btn slim ghost', onclick: () => { pp = premierePlayer(R()); put(replay, pp.el); } }, '▶ Revezi premiera'));
   let scene = null;
   loadScene(r.sceneId).then((sc) => { scene = sc; update(); }).catch(() => {});
   function update() {
@@ -765,7 +770,7 @@ function revealScreen() {
     const res = x.result;
     if (!res) return;
     const emoOf = (a, id) => (x.choices[a] || []).find((e) => e.id === id);
-    body.replaceChildren(...x.actors.filter((a) => res.emotions[a]).map((a) => {
+    put(body, ...x.actors.filter((a) => res.emotions[a]).map((a) => {
       const real = res.emotions[a];
       const right = res.right[a] || [];
       const guessers = Object.entries(res.guesses).filter(([v, g]) => g[a]);
@@ -782,7 +787,7 @@ function revealScreen() {
       [...st().players].sort((p1, p2) => p2.score - p1.score).map((p) => h('li', {},
         h('span', { class: 'dot', style: `background:${p.color}` }), h('span', { class: 'nm' }, p.name, p.id === myId() ? h('span', { class: 'muted' }, ' (tu)') : null),
         res.points[p.id] ? h('span', { class: 'plus' }, `+${res.points[p.id]}`) : null, h('span', { class: 'pts' }, p.score))))));
-    bottom.replaceChildren(isHost()
+    put(bottom, isHost()
       ? [h('button', { class: 'btn primary', onclick: () => { unlock(); act('next'); } }, '▶ Scena următoare'), h('button', { class: 'btn ghost slim', onclick: () => act('lobby') }, 'Înapoi în cameră')]
       : h('div', { class: 'card wait' }, h('div', { class: 'spinner' }), `Așteaptă ca ${player(st().hostId).name} să pornească scena următoare.`), leaveBtn());
   }

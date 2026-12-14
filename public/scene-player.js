@@ -253,6 +253,7 @@ export class ScenePlayer {
     this.range = { from: Math.max(0, from), to: Math.min(to, this.duration) };
     this.playing = true;
     this._needFresh = true;
+    this._sample = null; // the old position must not count (the countdown on the record screen reads now())
     this.drift.reset();
     this.lastDrift = null;
     const p = this.player;

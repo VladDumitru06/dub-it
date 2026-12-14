@@ -4,7 +4,7 @@ This is the build guide for the game. Read it before starting any phase, and upd
 
 ## 1. The game in one paragraph
 
-Players open the site on their phones and join a room. The game picks a movie or YouTube scene with **at least as many speaking characters ("roles") as there are players** (2–8), and each player is given one character **and a secret emotion** to read the lines in (Furie, Frică, Dragoste, …). Characters nobody plays keep their original voice. Everyone watches the original scene first. Then each player records their character's lines, line by line, in time with the video, acting out their emotion. While recording, a player can **listen back** to each take and to all their lines together, redo anything, and **submit** when happy. When everyone has submitted, the **premiere** plays the scene with the original voices removed and the players' recordings in their place. Then everyone **guesses the other players' emotions** (4 choices each): every right guess gives a point to the guesser and a point to the actor. Points add up over the rounds.
+Players open the site on their phones and join a room. The game picks a movie or YouTube scene with **at least as many speaking characters ("roles") as there are players** (2–10), and each player is given one character **and a secret emotion** to read the lines in (Furie, Frică, Dragoste, …). Characters nobody plays keep their original voice. When no scene has a role for everyone, **two players share a character** and take turns on its lines. Everyone watches the original scene first. Then each player records their character's lines, line by line, in time with the video, acting out their emotion. While recording, a player can **listen back** to each take and to all their lines together, redo anything, and **submit** when happy. When everyone has submitted, the **premiere** plays the scene with the original voices removed and the players' recordings in their place. Then everyone **guesses the other players' emotions** (4 choices each): every right guess gives a point to the guesser and a point to the actor. Points add up over the rounds.
 
 ### Decisions already made (by Vlad, 2026-12-11)
 
@@ -110,7 +110,7 @@ CREATE TABLE IF NOT EXISTS scenes (
   video_id TEXT NOT NULL,       -- YouTube id, or the archive.org file URL for 'ia'
   start REAL NOT NULL,          -- seconds into the video
   "end" REAL NOT NULL,          -- always quoted: END is an SQL keyword
-  n INTEGER NOT NULL,           -- number of roles (speakers with 2+ lines or 3+ s), 2-8
+  n INTEGER NOT NULL,           -- number of roles (speakers with 2+ lines or 3+ s), 2-10
   lang TEXT NOT NULL,           -- language of the original lines, e.g. 'en'
   title TEXT NOT NULL,          -- e.g. "Casablanca (1942): Here's looking at you, kid"
   data TEXT NOT NULL,           -- JSON, see below
@@ -174,6 +174,7 @@ The schema lives in `lib/scenes.js` (`SCENES_SCHEMA`) and is applied once per is
   players: [{ id, name, color, joined }],
   scene: { id, source, videoId, start, end, title, chars, lines },  // copied in at casting time
   cast: { [playerId]: charIndex },
+  owner: [playerId | null],              // per line: who dubs it (a shared character's lines alternate); null = original voice
   emotions: { [playerId]: 'furie' },     // secret: each player sees only their own until the reveal
   choices: { [playerId]: ['frica', 'furie', 'plictiseala', 'dragoste'] },  // the 4 options others pick from (shuffled once)
   guesses: { [voterId]: { [actorId]: 'furie' } },  // hidden until the reveal
@@ -195,9 +196,10 @@ The schema lives in `lib/scenes.js` (`SCENES_SCHEMA`) and is applied once per is
 3. **Casting:**
    - The server picks a random `ready` scene where `n >= players`, **closest to the player count first** (n = players, then players + 1, …). It prefers scenes not in `played`, then scenes with fewer `plays`.
    - Players get roles at random. Roles left over and non-role characters keep their original voice (`voice.m4a`), with subtitles.
+   - **Sharing (up to 10 players, Vlad 2026-12-14):** when no scene has `n >= players`, the server takes scenes with `n >= players/2` (unseen and most roles first, up to 6 loaded) and uses the first with room: a role with 2+ lines takes 2 players, others 1. Every role gets a player, then the extra players double up on the roles with the most lines. A shared character's lines alternate between its two players (`round.owner`); each has their own emotion and is guessed on their own. Uploads, "every line recorded" and the screens go by `owner`. A partner who leaves: their lines go back to the original voice.
    - The host can choose "Another scene" (`reroll`) or "Shuffle roles" (`shuffle`).
    - Each player also gets a **secret emotion**, drawn at random from a fixed list of plain Romanian nouns (so there's no he/she agreement), all different within the round: Furie 😠, Tristețe 😢, Frică 😱, Bucurie 😄, Plictiseală 🥱, Dragoste 😍, Oboseală 😴, Entuziasm 🤩, Dezgust 🤢, Suspiciune 🤨, Mândrie 😤, Panică 😰, Surpriză 😲, Jenă 😳, Gelozie 😒, Confuzie 😕. "Shuffle roles" draws new emotions too.
-   - Each phone shows **"You are RICK"** and **"Read your lines with: FURIE 😠"** (only on that phone), the character's line count, and the full cast list ("Ana → Rick, Mihai → Ilsa"; never the emotions).
+   - Each phone shows **"You are RICK"** (plus "together with Ana: take turns" when shared) and **"Read your lines with: FURIE 😠"** (only on that phone), the character's line count, and the full cast list ("Ana → Rick, Mihai → Ilsa"; never the emotions).
 4. **Watch:** everyone watches the original scene (YouTube **with** its own sound), with subtitles in each character's colour. Your own lines are bigger and marked. There's a "Watch again" button, and "I'm ready" moves you on.
 5. **Record:** see section 6. Each player goes at their own pace.
 6. **Waiting:** shows who has submitted. The host can "Start without X"; the missing lines stay silent, but their subtitles still show.
@@ -302,7 +304,7 @@ sp.stop(); sp.resync(); sp.setOptions({...}); sp.destroy();
 |---|---|---|
 | `GET /api/health` | anyone | `{ok, db, r2, version}`, used by the deploy check (**done**) |
 | `POST /api/create` | anyone | `{name}` → new room, you are its host: `{code, playerId, token, state, me}` (**done**, `lib/rooms.js`) |
-| `POST /api/join` | anyone | `{code, name}` or `{code, playerId, token}` (rejoin) → `{playerId, token, state, me}`; at most 8 players (**done**) |
+| `POST /api/join` | anyone | `{code, name}` or `{code, playerId, token}` (rejoin) → `{playerId, token, state, me}`; at most 10 players (**done**) |
 | `GET /api/state?code&v&pid&token` | room | long poll; returns the public state + `me` (your character, your secret emotion, your guesses) (**done**) |
 | `POST /api/action` | room | `start`, `next`, `reroll`, `shuffle`, `go`, `watched`, `submit`, `unsubmit`, `force`, `guess`, `lobby`, `kick`, `leave`, `host`, `reset-scores`, `report` (**done**) |
 | `PUT /api/rec?code&pid&token&round&line&shift` | room | one take (WAV, ≤ 1 MB, your own lines, during `record`, before you submit) → R2 `rec/<code>/<round>/<pid>/<line>-<take>.wav`; the room keeps `takes[pid][line] = {s: shift, k: take id}` (**done**) |
@@ -324,7 +326,7 @@ sp.stop(); sp.resync(); sp.setOptions({...}); sp.destroy();
 All `/api/factory/*` routes except `GET /api/factory/status` need `Authorization: Bearer <FACTORY_KEY>` (503 when the secret is missing, 401 for a wrong key, compared in constant time). `FACTORY_KEY` is a Pages secret (`wrangler pages secret put FACTORY_KEY --project-name dub-it`) and a GitHub Actions secret.
 
 **`POST /api/factory/scene` on the server** (`lib/factory-api.js`):
-1. Validate: `source:'yt'`, an 11-character video id, 15–90 s, 1–200 lines with times inside the scene, speakers numbered 0… with no gaps (≤ 10), the server works out the roles itself and `n` must be 2–8; each audio part 1 KB–3 MB.
+1. Validate: `source:'yt'`, an 11-character video id, 15–125 s, 1–200 lines with times inside the scene, speakers numbered 0… with no gaps (≤ 14), the server works out the roles itself and `n` must be 2–10; each audio part 1 KB–3 MB.
 2. Same video with an overlapping window already saved (and not `off`) → return that scene's id with `dup: true`. Scenes set to `off` don't count here or in `known`, so **"set it off, paste the link again"** re-makes a scene with the current factory.
 3. **Name the characters** with `ask()` (70 s; the lines are not translated):
    - Names: video title, channel, **each speaker's voice pitch** (measured by the factory, `factory/pitch.py`: "S1: low voice (about 120 Hz, probably a man)"; kept as `chars[i].f0`), **the video description** (Movieclips descriptions name the characters; it starts at "CLIP DESCRIPTION" when there is one, links removed, never stored) and the speaker-labelled transcript in; JSON `{title: "Movie (Year): short scene name", names: [...]}` out, one distinct name per speaker, ≤ 16 characters. Fallback: "Character N" with `fallback: true`, and the video title. Without the description the AI guessed wrong (it called Mia "Jules" in Pulp Fiction).
@@ -374,7 +376,7 @@ jobs:
 - **Download only** (runners 0): lists, filters and rates as usual, downloads 4 runners' worth (at most 40 min) into the kept audio, and makes nothing. It has its own concurrency group, so it runs at once even while a run is making scenes: start one right after renewing the cookies, then queue a normal run, which makes the kept audio first. Run #16: 66 videos in 22 min.
 - **Goal: very famous, funny scenes** (Vlad, 2026-12-13; the earlier non-comedy scenes stay). Sources: the "Popular videos" playlists (most viewed first; `UULP` + the channel id without `UC`) of Movieclips (top 200) and of the official channels of The Office, Friends, Parks and Recreation, The Big Bang Theory, SNL, Key & Peele, Comedy Central, The Simpsons, Schitt's Creek, Superstore, Brooklyn Nine-Nine, The IT Crowd, The Good Place, It's Always Sunny, Arrested Development and Two and a Half Men (top 150 each); a random stretch of 200 Movieclips uploads; and 30 random searches out of 95: famous sitcoms ("friends funny scene", …) and comedy films ("movieclips anchorman scene", …), 30 results each. Search results must say "scene" or "clip" in the title. Run #16 listed 3,219 videos: 962 had 1M+ views and 112 were rated 7+.
 - Dropped: titles that aren't a scene (trailer, review, reaction, explained, compilation, "moments", "funniest scenes", interview (not "job interview"), bloopers, top 10, songs, dance, music…), clips outside 75–330 s, **clips under 1,000,000 views**, videos already made or rejected.
-- **The AI rates the titles** (`POST /api/factory/rate`, 100 a request): 0–10 for "an iconic funny dialogue scene from a famous comedy film or sitcom"; drama, action, songs and anything sexual score low. Only **7+** is made. If the AI is busy, views alone decide.
+- **The AI rates the titles** (`POST /api/factory/rate`, 100 a request): 0–10 for "an iconic funny dialogue scene from a famous comedy film or sitcom"; drama, action, songs and anything sexual score low. Only **7+** is made. If the AI is busy, views alone decide. The AI also **guesses how many people talk** ("1. 8 6"); clips with 5+ go first, and every run adds 10 of the 50 `big_searches` (group scenes: meetings, family dinners, gangs, classes). Within a clip, the window with the most roles is taken first when it has 4+.
 - Picking: sources take turns, so one channel doesn't fill a batch; within a source the best go first (score, then views). Each runner gets about `minutes / 7 + 3` clips; the ones it has no time for wait in the kept audio for the next run.
 - pyannote runs with a 2 s step between windows (its default is 1 s). Run #12 compared both on 3 videos: 99%, 89% and 42% of words got the same speaker; the 1 s step took twice as long (about 7 min instead of 3.5 for a 3.5-minute clip).
 - One runner makes roughly one clip every 7–10 minutes. 4 runners × 100 minutes ≈ 50 clips ≈ 540 runner-minutes. A private repo gets 2,000 free minutes a month, so watch the usage page; a public repo would get unlimited minutes and 4-core runners.
@@ -422,10 +424,10 @@ Each method is tried in turn. A method that fails rests (stored via `/api/factor
    - Keep the separator pluggable; dedicated film dialogue/music/effects models are improving and may be worth swapping in.
 5. **Who says what** (`transcribe.py`):
    - WhisperX on `dialogue.wav` with `large-v3-turbo`, int8 on CPU, gives word timings.
-   - Pyannote `speaker-diarization-community-1` gives speaker labels (`min_speakers=2, max_speakers=10`). Running it on the clean dialogue track instead of the full mix gives much better results.
+   - Pyannote `speaker-diarization-community-1` gives speaker labels (`min_speakers=2, max_speakers=14`). Running it on the clean dialogue track instead of the full mix gives much better results.
    - Merge words into lines: same speaker, gaps under 0.6 s. Split lines longer than 6 s at sentence ends.
-6. **Cut scenes** (`cut.py`): slide a window of 20–75 s that starts and ends in a pause (≥ 0.5 s without speech). A window is kept only if:
-   - it has **2–8 roles** (speakers with ≥ 2 lines or ≥ 3 s of speech) and at most 10 speakers (small extras are fine: they keep their original voice),
+6. **Cut scenes** (`cut.py`): slide a window of 20–75 s (**up to 120 s with 5+ roles**: big casts need time) that starts and ends in a pause (≥ 0.5 s without speech). A window is kept only if:
+   - it has **2–10 roles** (speakers with ≥ 2 lines or ≥ 3 s of speech) and at most 14 speakers (small extras are fine: they keep their original voice),
    - no speaker has more than 70% of the lines,
    - **whole sentences**: the first line doesn't start in lowercase and the last line ends a sentence (Frasier began with "show did you have in mind?" and ended on "Well,"),
    - **the speaker never changes mid-sentence**: after a line that doesn't end in `.?!…—`, a new speaker less than 0.25 s later, **or one whose line carries on in lowercase within 4 s**, means diarization split one voice in two. Seen: a monologue cut into two "characters" (Fences); "…We offer only happiness | and good greetings." (Madagascar 2); "What did you get her? A | pen." (Friends, the "A" timed 2.5 s too early),
@@ -487,6 +489,7 @@ Each phase ends with tests passing (`node test/api-test.mjs`), a push to `main` 
   - `lib/rooms.js` (rooms, actions, takes) and `lib/emotions.js` (the 16 emotions; close ones like Frică/Panică are in one group, never dealt together or offered side by side).
   - `public/app.js` (the screens; built once per key and then updated, so the YouTube player survives the polls), `public/rec.js` + `rec-worklet.js` (the mic), and takes, ducking and `ctxAt()` in `scene-player.js`.
   - Tests: `test/rooms-test.mjs`, `test/rec-test.mjs`.
+- **Up to 10 players (Vlad, 2026-12-14):** rooms take 10; with more players than any scene has roles, two players share a character (section 4). The factory now keeps scenes of up to 10 roles and goes after big casts first (section 8). Live counts: `/api/scenes/fit` (`fit`: a role each; `shared`: with sharing).
 - **Decisions while building (Vlad agreed to the plan, 2026-12-14):**
   - Phones only; the first player hosts. The TV screen and phones starting together come in phase 4. Each phone plays the premiere when its owner taps ▶ ("gather around one phone").
   - Room phases: `lobby → cast → record → premiere → reveal`. Watching the original is each phone's own first step inside `record`; guessing is on the premiere screen.

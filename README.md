@@ -7,7 +7,7 @@ A party game for Vlad's Games. Everyone joins a room from their phone. The game 
 ## How to play
 
 1. One player opens https://dub-it.pages.dev, writes their name and taps **Fă o cameră**. The others scan the QR code (or type the 4-letter code).
-2. The host taps **▶ Începe**. Everyone gets a character and a secret emotion. The host can ask for another scene or new roles, then taps **▶ Începem**.
+2. The host taps **▶ Începe** (2–10 players). Everyone gets a character and a secret emotion; when no scene has a character for everyone, two players share one and take turns on its lines. The host can ask for another scene or new roles, then taps **▶ Începem**.
 3. Each phone: watch the scene, then record your lines one by one (a short cue, 3-2-1, speak; it plays straight back). Redo any line, **▶ Ascultă tot**, then **📤 Trimite**.
 4. When everyone has sent, the **premiere** plays the scene with your voices. Guess each player's emotion from 4 choices.
 5. The reveal shows the emotions, who guessed them and the points. **▶ Scena următoare** keeps the score.
@@ -32,7 +32,7 @@ Live: https://dub-it.pages.dev · Health check: https://dub-it.pages.dev/api/hea
   1. downloads the audio (yt-dlp with cookies), all of it in the first job, one video at a time from one address, then hands the files to the runners (audio not made yet is kept 3 days and made first by the next run, without YouTube);
   2. removes the voices (Demucs; a stretch where voices still leak through is dropped);
   3. works out who says what (WhisperX and pyannote);
-  4. cuts 20–75 s scenes and checks them;
+  4. cuts 20–75 s scenes (up to 120 s when 5+ people talk; 2–10 roles) and checks them;
   5. uploads them.
 
 ## Making scenes by hand

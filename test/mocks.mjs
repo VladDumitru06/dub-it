@@ -7,6 +7,7 @@ export function mockD1({ broken = false } = {}) {
   const rejects = new Map();
   const factory = new Map();
   const ai = new Map();
+  const rooms = new Map();
   const exec = (sql, a) => {
     if (broken) throw new Error('D1 is down');
     sql = sql.replace(/\s+/g, ' ').trim();
@@ -51,6 +52,49 @@ export function mockD1({ broken = false } = {}) {
       return { results: [...g].map(([k, c]) => ({ n: Number(k.split('|')[0]), status: k.split('|')[1], c })) };
     }
 
+    if (sql === 'UPDATE scenes SET plays = plays + 1 WHERE id = ?') {
+      const r = scenes.get(a[0]);
+      if (r) r.plays += 1;
+      return { meta: { changes: r ? 1 : 0 } };
+    }
+    if (sql === `UPDATE scenes SET status = 'broken' WHERE id = ? AND status = 'ready'`) {
+      const r = scenes.get(a[0]);
+      const hit = r && r.status === 'ready';
+      if (hit) r.status = 'broken';
+      return { meta: { changes: hit ? 1 : 0 } };
+    }
+    if (sql === `SELECT n, COUNT(*) AS c FROM scenes WHERE status = 'ready' GROUP BY n`) {
+      const g = new Map();
+      for (const r of scenes.values()) if (r.status === 'ready') g.set(r.n, (g.get(r.n) || 0) + 1);
+      return { results: [...g].map(([n, c]) => ({ n, c })) };
+    }
+
+    // rooms (lib/rooms.js)
+    if (sql === 'SELECT version, state FROM rooms WHERE code = ?') {
+      const r = rooms.get(a[0]);
+      return { results: r ? [{ version: r.version, state: r.state }] : [] };
+    }
+    if (sql === 'SELECT version FROM rooms WHERE code = ?') {
+      const r = rooms.get(a[0]);
+      return { results: r ? [{ version: r.version }] : [] };
+    }
+    if (sql === 'INSERT OR IGNORE INTO rooms (code, version, state, updated) VALUES (?, 1, ?, ?)') {
+      if (rooms.has(a[0])) return { meta: { changes: 0 } };
+      rooms.set(a[0], { code: a[0], version: 1, state: a[1], updated: a[2] });
+      return { meta: { changes: 1 } };
+    }
+    if (sql === 'UPDATE rooms SET state = ?, version = version + 1, updated = ? WHERE code = ? AND version = ?') {
+      const r = rooms.get(a[2]);
+      if (!r || r.version !== a[3]) return { meta: { changes: 0 } };
+      Object.assign(r, { state: a[0], updated: a[1], version: r.version + 1 });
+      return { meta: { changes: 1 } };
+    }
+    if (sql === 'DELETE FROM rooms WHERE updated < ?') {
+      let n = 0;
+      for (const [k, r] of rooms) if (r.updated < a[0]) { rooms.delete(k); n++; }
+      return { meta: { changes: n } };
+    }
+
     // rejects
     if (sql === 'SELECT video_id FROM rejects WHERE video_id IN (SELECT value FROM json_each(?))') {
       const ids = JSON.parse(a[0]);
@@ -89,7 +133,7 @@ export function mockD1({ broken = false } = {}) {
   return {
     prepare: (sql) => stmt(sql),
     batch: async (list) => { await tick(); return list.map((s) => s._run()); },
-    _scenes: scenes, _rejects: rejects, _factory: factory, _ai: ai,
+    _scenes: scenes, _rejects: rejects, _factory: factory, _ai: ai, _rooms: rooms,
   };
 }
 

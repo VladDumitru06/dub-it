@@ -5,6 +5,7 @@
   --green: #3ddc84; --red: #ff5a6e; --radius: 22px;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; } /* .btn sets display, which would beat the hidden attribute */
 html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); }
 body {
   font-family: Fredoka, ui-rounded, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 17px; line-height: 1.35;

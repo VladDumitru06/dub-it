@@ -2,7 +2,17 @@
 
 A party game for Vlad's Games. Everyone joins a room from their phone. The game picks a movie scene with **at least as many speaking characters as there are players**, and each player gets one character (characters nobody plays keep their original voice). Players watch the scene, then record their character's lines (they can listen back and redo a line before submitting). At the end the whole scene plays with everyone's voices dubbed in.
 
-**Status:** phase 1 (the scene factory and the scene preview page). The game itself is phase 2. See **[PLAN.md](PLAN.md)**.
+**Status:** phase 2: the game is playable at https://dub-it.pages.dev (phones only for now; waiting for the first test with real phones). Each player also gets a **secret emotion** to act in; after the premiere everyone guesses the others' emotions (+1 for a right guess, +1 to the actor for each right guess). See **[PLAN.md](PLAN.md)**.
+
+## How to play
+
+1. One player opens https://dub-it.pages.dev, writes their name and taps **Fă o cameră**. The others scan the QR code (or type the 4-letter code).
+2. The host taps **▶ Începe**. Everyone gets a character and a secret emotion. The host can ask for another scene or new roles, then taps **▶ Începem**.
+3. Each phone: watch the scene, then record your lines one by one (a short cue, 3-2-1, speak; it plays straight back). Redo any line, **▶ Ascultă tot**, then **📤 Trimite**.
+4. When everyone has sent, the **premiere** plays the scene with your voices. Guess each player's emotion from 4 choices.
+5. The reveal shows the emotions, who guessed them and the points. **▶ Scena următoare** keeps the score.
+
+For testing: `?test` mutes everything and uses a pretend mic; `node test/bots.mjs CODE 2` adds 2 bot players to a room.
 
 Live: https://dub-it.pages.dev · Health check: https://dub-it.pages.dev/api/health · Factory state: https://dub-it.pages.dev/api/factory/status
 

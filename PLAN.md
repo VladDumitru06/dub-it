@@ -301,11 +301,13 @@ sp.stop(); sp.resync(); sp.setOptions({...}); sp.destroy();
 | Route | Who | What |
 |---|---|---|
 | `GET /api/health` | anyone | `{ok, db, r2, version}`, used by the deploy check (**done**) |
-| `POST /api/create` | anyone | new room → `{code, hostToken}` |
-| `POST /api/join` | anyone | `{code, name}` or `{code, playerId, token}` → `{playerId, token}` |
-| `GET /api/state?code&v&pid&token` | room | long poll; returns public state + `me` (your character, your takes) |
-| `POST /api/action` | room | see section 4 |
-| `PUT/GET /api/rec` | room | takes in R2 |
+| `POST /api/create` | anyone | `{name}` → new room, you are its host: `{code, playerId, token, state, me}` (**done**, `lib/rooms.js`) |
+| `POST /api/join` | anyone | `{code, name}` or `{code, playerId, token}` (rejoin) → `{playerId, token, state, me}`; at most 8 players (**done**) |
+| `GET /api/state?code&v&pid&token` | room | long poll; returns the public state + `me` (your character, your secret emotion, your guesses) (**done**) |
+| `POST /api/action` | room | `start`, `next`, `reroll`, `shuffle`, `go`, `watched`, `submit`, `unsubmit`, `force`, `guess`, `lobby`, `kick`, `leave`, `host`, `reset-scores`, `report` (**done**) |
+| `PUT /api/rec?code&pid&token&round&line&shift` | room | one take (WAV, ≤ 1 MB, your own lines, during `record`, before you submit) → R2 `rec/<code>/<round>/<pid>/<line>-<take>.wav`; the room keeps `takes[pid][line] = {s: shift, k: take id}` (**done**) |
+| `GET /api/rec?code&pid&token&round&of&line&k` | room | a take: your own any time, the others' from the premiere on; never changes, so phones keep it (**done**) |
+| `GET /api/scenes/fit` | anyone | `{2: 70, 3: 14, …}`: ready scenes for each group size (n ≥ k), shown in the lobby (**done**) |
 | `GET/HEAD /api/media/<id>/(bg\|voice).m4a` | anyone with the id | scene tracks from R2, `cache-control: public, max-age=31536000, immutable`, supports `Range` (**done**) |
 | `GET /api/scenes/random?players=N&not=id,…` | anyone | `{id}` of a random `ready` scene with `n >= N`, closest to N first, skipping `not` when it can (`pickScene` in `lib/scenes.js`, the casting rule of section 4; the dev page's 🎲 button) (**done**) |
 | `GET /api/scenes/<id>` | anyone with the id | the scene for the dev page: `{id, videoId, start, end, n, lang, title, status, chars, lines, duration, checks, ai, …}` (**done**) |
@@ -480,6 +482,19 @@ Each phase ends with tests passing (`node test/api-test.mjs`), a push to `main` 
 - Rooms (port from Impostor), lobby + QR + rejoin, casting (with secret emotions), watch, record (section 6), waiting, premiere on phones, guessing the emotions, reveal and scores.
 - Tests: full flow with 3 players, double presses, kicking someone mid-recording, rec upload permissions, the scene picker never repeating within a room.
 - **Done when** 3 phones can play a whole round, with listen-back and submit working.
+- **Status (2026-12-14):** built and live at https://dub-it.pages.dev. A whole round played in desktop Chrome (muted, `?test`: a pretend mic) with 2 bots (`node test/bots.mjs CODE 2`): cast, watch, 3 takes recorded, auto-aligned (−0.14 s) and uploaded, "Ascultă tot", submit, the premiere with all 9 takes, guessing, the reveal with the right points, and the next scene. Left: **3 real phones** (above all the iPhone with the mic open: speaker or earpiece, volume).
+- **How it's built:**
+  - `lib/rooms.js` (rooms, actions, takes) and `lib/emotions.js` (the 16 emotions; close ones like Frică/Panică are in one group, never dealt together or offered side by side).
+  - `public/app.js` (the screens; built once per key and then updated, so the YouTube player survives the polls), `public/rec.js` + `rec-worklet.js` (the mic), and takes, ducking and `ctxAt()` in `scene-player.js`.
+  - Tests: `test/rooms-test.mjs`, `test/rec-test.mjs`.
+- **Decisions while building (Vlad agreed to the plan, 2026-12-14):**
+  - Phones only; the first player hosts. The TV screen and phones starting together come in phase 4. Each phone plays the premiere when its owner taps ▶ ("gather around one phone").
+  - Room phases: `lobby → cast → record → premiere → reveal`. Watching the original is each phone's own first step inside `record`; guessing is on the premiere screen.
+  - A player who never submitted: their character keeps its **original voice** (not silence), and nobody guesses their emotion. Same for a kicked player.
+  - "Ascultă tot" plays your takes with the other characters' original voices.
+  - While the mic is on, the background drops to 25% (less of it in the take; no echo cancelling, for a clean voice).
+  - A take is cut from the mic's running buffer by audio-clock time: from `t0 − 0.4` to `t1 + 1.0`, moved by the output and input latency, then auto-aligned (±0.6 s) and peak-normalised; at playback it's matched to the original line's loudness (at most 10×). Each take has its own id, so a redone take never plays an old copy.
+  - A YouTube error 100/101/150 marks the scene `broken` and, before the premiere, the room gets another scene.
 
 ### Phase 3: automatic factory
 - `needs`, `ideas`, `sources.json`, the nightly cron, chain steps 3–4 (Internet Archive), the weekly oEmbed re-check, and `/api/factory/status`.

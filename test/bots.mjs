@@ -42,7 +42,7 @@ async function bot(name) {
       if (st.phase === 'record' && !r.submitted.includes(pid) && !done.has(key('rec'))) {
         done.add(key('rec'));
         const sc = await scene(r.sceneId);
-        const mine = r.lineChar.flatMap((c, i) => (c === j.me.char ? [i] : []));
+        const mine = r.owner.flatMap((o, i) => (o === pid ? [i] : []));
         say(`round ${r.no}: ${sc.chars[j.me.char].name}, ${j.me.emotion.name}, ${mine.length} lines`);
         await act('watched', { round: r.no });
         for (const i of mine) {

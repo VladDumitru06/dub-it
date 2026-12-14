@@ -51,9 +51,11 @@ export function activeLines(lines, t, lead = SUB_LEAD, hold = SUB_HOLD) {
   return on.slice(-2);
 }
 
-// When the original-voice track is open: around the lines of characters nobody dubs, merged. [[t0, t1], …]
+// When the original-voice track is open: around the lines nobody dubs, merged. [[t0, t1], …] `voiced`: the
+// characters players dub (a Set), or a test per line, (line, index) => dubbed, when two players share a character.
 export function voiceGates(lines, voiced, before = 0.12, after = 0.25) {
-  const spans = lines.filter((l) => !voiced.has(l.c)).map((l) => [Math.max(0, l.t0 - before), l.t1 + after]).sort((a, b) => a[0] - b[0]);
+  const dubbed = typeof voiced === 'function' ? voiced : (l) => voiced.has(l.c);
+  const spans = lines.filter((l, i) => !dubbed(l, i)).map((l) => [Math.max(0, l.t0 - before), l.t1 + after]).sort((a, b) => a[0] - b[0]);
   const out = [];
   for (const s of spans) {
     const last = out[out.length - 1];
@@ -479,9 +481,11 @@ export class ScenePlayer {
 
   _drawSubs() {
     const t = this._videoNow();
-    const { lang, highlightChar } = this.opts.subtitles;
+    const { lang, highlightChar, highlightLines } = this.opts.subtitles;
     const on = t === null ? [] : activeLines(this.scene.lines, t);
-    const key = on.join(',') + '|' + lang + '|' + highlightChar;
+    // Your lines: `highlightLines` (a Set of line indexes) when given, else every line of `highlightChar`.
+    const isMine = (i) => (highlightLines ? highlightLines.has(i) : this.scene.lines[i].c === highlightChar);
+    const key = on.map((i) => i + (isMine(i) ? '*' : '')).join(',') + '|' + lang;
     if (key !== this._subsKey) {
       this._subsKey = key;
       this.subsEl.innerHTML = '';
@@ -489,7 +493,7 @@ export class ScenePlayer {
         const l = this.scene.lines[i];
         const ch = this.scene.chars[l.c] || { name: '?', color: '#fff' };
         const row = document.createElement('div');
-        row.className = 'sp-line' + (l.c === highlightChar ? ' mine' : '');
+        row.className = 'sp-line' + (isMine(i) ? ' mine' : '');
         row.style.setProperty('--c', ch.color);
         const who = document.createElement('span');
         who.className = 'sp-who';
@@ -498,7 +502,7 @@ export class ScenePlayer {
         text.className = 'sp-text';
         text.textContent = (lang === 'ro' && l.ro) || l.text;
         row.append(who, text);
-        if (l.c === highlightChar) {
+        if (isMine(i)) {
           const bar = document.createElement('i');
           bar.className = 'sp-bar';
           bar.dataset.i = i;

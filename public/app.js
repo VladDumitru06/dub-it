@@ -216,7 +216,11 @@ function loadScene(id) {
 }
 const charName = (scene, c) => (scene && scene.chars[c] ? scene.chars[c].name : 'Personajul ' + (c + 1));
 const charColor = (scene, c) => (scene && scene.chars[c] ? scene.chars[c].color : '#fff');
-const linesOf = (round, c) => round.lineChar.flatMap((x, i) => (x === c ? [i] : []));
+// Each line → the player who dubs it (two players can share a character: they take turns). Rounds from before
+// shared characters have no `owner`: one player per character.
+const owners = (round) => round.owner || round.lineChar.map((c) => Object.keys(round.cast).find((p) => round.cast[p] === c) || null);
+const ownLines = (round, pid) => owners(round).flatMap((o, i) => (o === pid ? [i] : []));
+const partnersOf = (round, pid) => Object.keys(round.cast).filter((p) => p !== pid && round.cast[p] === round.cast[pid]);
 function toBuffer(pcm, rate = OUT_RATE) {
   const b = audioContext().createBuffer(1, Math.max(1, pcm.length), rate);
   if (b.copyToChannel) b.copyToChannel(pcm, 0); else b.getChannelData(0).set(pcm);
@@ -424,8 +428,12 @@ function lobbyScreen() {
     const n = x.players.length;
     put(players, h('h2', {}, `Jucători (${n})`), playerList(x.roundNo > 0, true),
       isHost() && x.roundNo > 0 ? h('button', { class: 'btn ghost slim', onclick: () => act('reset-scores') }, 'Pune punctele pe zero') : null);
-    const scenes = fit ? fit[Math.max(2, n)] || 0 : null;
-    fitEl.textContent = scenes === null ? '' : n > 8 ? '' : `Scene pentru ${plural(Math.max(2, n), 'jucător', 'jucători')}: ${scenes}`;
+    const k = Math.max(2, n);
+    const solo = fit && fit.fit ? fit.fit[k] || 0 : null;
+    const shared = fit && fit.shared ? fit.shared[k] || 0 : 0;
+    const scenes = solo === null ? null : solo + shared;
+    fitEl.textContent = solo === null ? '' : `Scene pentru ${plural(k, 'jucător', 'jucători')}: ${solo}` +
+      (shared > solo ? ` · cu personaje împărțite: ${shared}` : '');
     const busy = x.picking && Date.now() - x.picking < 30000;
     put(bottom, isHost()
       ? h('button', { class: 'btn primary', disabled: n < 2 || scenes === 0 || busy, onclick: () => { unlock(); act('start'); } },
@@ -446,17 +454,21 @@ function castScreen() {
     const x = R();
     const m = me();
     if (scene) {
-      const castLines = Object.entries(x.cast).map(([pid, c]) => h('li', {},
-        h('span', { class: 'dot', style: `background:${player(pid).color}` }), h('span', {}, player(pid).name), ' → ',
-        h('b', { style: `color:${charColor(scene, c)}` }, charName(scene, c))));
+      const byChar = new Map();
+      for (const [pid, c] of Object.entries(x.cast)) byChar.set(c, [...(byChar.get(c) || []), pid]);
+      const castLines = [...byChar].map(([c, pids]) => h('li', {},
+        pids.map((pid, k) => [k ? ' + ' : null, h('span', { class: 'dot', style: `background:${player(pid).color}` }), h('span', {}, player(pid).name)]),
+        ' → ', h('b', { style: `color:${charColor(scene, c)}` }, charName(scene, c))));
       const played = new Set(Object.values(x.cast));
+      const mates = m && m.inRound ? partnersOf(x, myId()) : [];
       const others = scene.chars.map((c, i) => i).filter((i) => !played.has(i)).map((i) => charName(scene, i));
       put(body, 
         m && m.inRound ? [
           h('div', { class: 'card center stack you' },
             h('div', { class: 'muted' }, 'Tu ești'),
             h('div', { class: 'charname', style: `color:${charColor(scene, m.char)}` }, charName(scene, m.char)),
-            h('div', { class: 'muted' }, `Ai ${plural(linesOf(x, m.char).length, 'replică', 'replici')}.`)),
+            mates.length ? h('div', {}, `Împreună cu ${mates.map((p) => player(p).name).join(', ')}: spuneți replicile pe rând.`) : null,
+            h('div', { class: 'muted' }, `Ai ${plural(ownLines(x, myId()).length, 'replică', 'replici')}.`)),
           h('div', { class: 'card center stack secret' },
             h('div', { class: 'muted' }, 'Citește replicile cu:'),
             emotionBadge(m.emotion, true),
@@ -489,7 +501,7 @@ function watchScreen() {
     h('button', { class: 'btn cyan', onclick: () => actRound('watched') }, '✅ Sunt gata, hai să înregistrez'));
   let p = null;
   loadScene(r.sceneId).then((scene) => {
-    p = makePlayer(box, scene, { sound: 'original', subtitles: { highlightChar: m.char }, onEnd: () => { playBtn.hidden = false; stopBtn.hidden = true; } });
+    p = makePlayer(box, scene, { sound: 'original', subtitles: { highlightLines: new Set(ownLines(R(), myId())) }, onEnd: () => { playBtn.hidden = false; stopBtn.hidden = true; } });
     return p.ready;
   }).then((sp) => {
     playBtn.disabled = false;
@@ -505,7 +517,9 @@ function recordScreen() {
   const r = R();
   const m = me();
   const myChar = m.char;
-  const lines = linesOf(r, myChar);
+  const lines = ownLines(r, myId());
+  const mineSet = new Set(lines);
+  const dubbed = (l, i) => mineSet.has(i); // only your lines go quiet; a partner's keep the original voice
   const box = h('div');
   const cue = h('div', { class: 'cue' });
   const lineCard = h('div', { class: 'card stack center linecard' });
@@ -530,7 +544,7 @@ function recordScreen() {
   loadScene(r.sceneId).then((sc) => {
     scene = sc;
     current = firstMissing() ?? lines[0];
-    p = makePlayer(box, scene, { sound: 'dub', voiced: new Set([myChar]), subtitles: { highlightChar: myChar }, onEnd: () => onEnd && onEnd() });
+    p = makePlayer(box, scene, { sound: 'dub', voiced: dubbed, subtitles: { highlightLines: mineSet }, onEnd: () => onEnd && onEnd() });
     return p.ready;
   }).then((x) => { sp = x; mode = 'idle'; update(); }).catch((e) => { toast(e.message); });
 
@@ -559,7 +573,7 @@ function recordScreen() {
     }
     const from = Math.max(0, l.t0 - 2.5);
     const to = Math.min(scene.duration, l.t1 + TAKE_TAIL);
-    sp.setOptions({ sound: 'dub', voiced: new Set([myChar]), takes: null, duck: [[l.t0 - TAKE_LEAD, to, 0.25]] });
+    sp.setOptions({ sound: 'dub', voiced: dubbed, takes: null, duck: [[l.t0 - TAKE_LEAD, to, 0.25]] });
     sp.lastMap = null;
     mode = 'rec';
     draft = null;
@@ -594,7 +608,7 @@ function recordScreen() {
     const l = scene.lines[draft.line];
     mode = 'review';
     update();
-    sp.setOptions({ sound: 'dub', voiced: new Set([myChar]), takes: { [draft.line]: draft }, duck: null });
+    sp.setOptions({ sound: 'dub', voiced: dubbed, takes: { [draft.line]: draft }, duck: null });
     onEnd = () => { onEnd = null; update(); };
     sp.play(Math.max(0, l.t0 - 1), Math.min(scene.duration, l.t1 + TAKE_TAIL));
   }
@@ -618,7 +632,7 @@ function recordScreen() {
     try {
       for (const i of lines) { const t = await myTakeBuffer(i, scene.lines[i].gain); if (t) all[i] = t; }
     } catch { toast('Nu am putut încărca o înregistrare'); }
-    sp.setOptions({ sound: 'dub', voiced: new Set([myChar]), takes: all, duck: null });
+    sp.setOptions({ sound: 'dub', voiced: dubbed, takes: all, duck: null });
     onEnd = () => { onEnd = null; mode = 'idle'; update(); };
     sp.play();
   }
@@ -713,9 +727,11 @@ function premierePlayer(r, onState) {
     });
     if (dead) return;
     if (TEST) console.log('[dubit] premiere takes', Object.keys(takes).length, 'of', jobs.length);
-    const voiced = new Set(actors.map((a) => r.cast[a]).filter((c) => c !== undefined));
+    const sent = new Set(actors);
+    const own = owners(r);
+    const voiced = (l, i) => sent.has(own[i]); // lines of players who sent; the rest keep the original voice
     const m = me();
-    p = makePlayer(box, scene, { sound: 'dub', voiced, takes, subtitles: { highlightChar: m && m.inRound ? m.char : -1 }, onEnd: () => { playBtn.hidden = false; stopBtn.hidden = true; } });
+    p = makePlayer(box, scene, { sound: 'dub', voiced, takes, subtitles: { highlightLines: new Set(m && m.inRound ? ownLines(r, myId()) : []) }, onEnd: () => { playBtn.hidden = false; stopBtn.hidden = true; } });
     const sp = await p.ready;
     status.textContent = Object.keys(takes).length < jobs.length ? `Gata (${jobs.length - Object.keys(takes).length} replici n-au putut fi încărcate)` : 'Gata! Strângeți-vă în jurul unui telefon și dați volumul mare.';
     playBtn.disabled = false;

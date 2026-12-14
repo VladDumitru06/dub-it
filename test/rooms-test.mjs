@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mockD1, mockR2 } from './mocks.mjs';
 import { handle } from '../lib/api.js';
 import { EMOTIONS, dealEmotions, choicesFor, emotionById } from '../lib/emotions.js';
-import { MAX_PLAYERS } from '../lib/rooms.js';
+import { MAX_PLAYERS, castPlayers, lineOwners } from '../lib/rooms.js';
 
 const ctx = { waitUntil: () => {} };
 const newEnv = () => ({ DB: mockD1(), MEDIA: mockR2() });
@@ -72,10 +72,10 @@ const act = (env, code, p, type, extra = {}) => call(env, 'POST', '/api/action',
 const state = async (env, code, p) => ok(await call(env, 'GET', `/api/state?code=${code}&v=-1&pid=${p.playerId}&token=${p.token}`));
 const put = (env, code, p, round, line, shift, body = wav()) =>
   call(env, 'PUT', `/api/rec?code=${code}&pid=${p.playerId}&token=${p.token}&round=${round}&line=${line}&shift=${shift}`, body);
-const myLines = (st, me) => st.round.lineChar.flatMap((c, i) => (c === me.char ? [i] : []));
+const myLines = (st, p) => st.round.owner.flatMap((o, i) => (o === p.playerId ? [i] : []));
 async function recordAll(env, code, p) {
   const s = await state(env, code, p);
-  for (const i of myLines(s.state, s.me)) ok(await put(env, code, p, s.state.round.no, i, 0.1));
+  for (const i of myLines(s.state, p)) ok(await put(env, code, p, s.state.round.no, i, 0.1));
   return s;
 }
 
@@ -123,7 +123,8 @@ async function recordAll(env, code, p) {
   addScene(env, 2);
   addScene(env, 3, 'ai');
   const fit = ok(await call(env, 'GET', '/api/scenes/fit'));
-  assert.deepEqual(fit, { 2: 3, 3: 2, 4: 1, 5: 0, 6: 0, 7: 0, 8: 0 });
+  assert.deepEqual(fit.fit, { 2: 3, 3: 2, 4: 1, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0 });
+  assert.deepEqual(fit.shared, { 2: 3, 3: 3, 4: 3, 5: 2, 6: 2, 7: 1, 8: 1, 9: 0, 10: 0 }, 'sharing: scenes with n >= k/2');
 
   const { code, ps } = await room(env, ['Ana', 'Bob', 'Cris']);
   const [ana, bob, cris] = ps;
@@ -167,8 +168,8 @@ async function recordAll(env, code, p) {
   noSecrets(env, code, sa);
 
   // Takes: permissions
-  const aLines = myLines(sa.state, sa.me);
-  const bLines = myLines(sb.state, sb.me);
+  const aLines = myLines(sa.state, ana);
+  const bLines = myLines(sb.state, bob);
   assert.equal((await put(env, code, { ...ana, token: 'nope' }, round2, aLines[0], 0)).status, 403);
   assert.equal((await put(env, code, ana, round2, bLines[0], 0)).status, 400, "someone else's line");
   assert.equal((await put(env, code, ana, round2, 999, 0)).status, 400, 'no such line');
@@ -267,14 +268,14 @@ async function recordAll(env, code, p) {
   assert.deepEqual([...seen].sort(), [...ids].sort(), 'four scenes, four different ones');
 }
 
-// ---- no scene for that many players ----
+// ---- no scene for that many players, even sharing (a 2-role scene takes 4) ----
 {
   const env = newEnv();
   addScene(env, 2);
-  const { code, ps } = await room(env, ['Ana', 'Bob', 'Cris']);
+  const { code, ps } = await room(env, ['Ana', 'Bob', 'Cris', 'Dan', 'Eva']);
   const r = ok(await act(env, code, ps[0], 'start'));
   assert.equal(r.state.phase, 'lobby');
-  assert.match(r.state.error.msg, /Nu sunt încă scene pentru 3 jucători/);
+  assert.match(r.state.error.msg, /Nu sunt încă scene pentru 5 jucători/);
   assert.equal((await act(env, code, ps[0], 'start')).status, 200, 'and it can be tried again');
 }
 {
@@ -354,6 +355,81 @@ async function recordAll(env, code, p) {
   assert.equal(env.DB._scenes.get(bad).status, 'broken');
   assert.equal(r.state.phase, 'cast');
   assert.equal(r.state.round.sceneId, bad === a ? b : a, 'the room moved on to the other scene');
+}
+
+// ---- shared characters: casting and who says which line ----
+{
+  const seq = (k) => { let i = 0; return () => ((i++ * 0.37) % 1); };
+  // lines: char 0 ×3, char 1 ×2, char 2 ×1 (a role by its 3 s), char 3 (not a role) ×1
+  const lineChar = [0, 1, 0, 2, 1, 0, 3];
+  const players = ['a', 'b', 'c', 'd', 'e'];
+  for (let k = 0; k < 20; k++) {
+    const cast = castPlayers(players, [0, 1, 2], lineChar, seq(k + 1));
+    assert.equal(Object.keys(cast).length, 5, 'everyone gets a character');
+    const per = {};
+    for (const c of Object.values(cast)) per[c] = (per[c] || 0) + 1;
+    assert.deepEqual(per, { 0: 2, 1: 2, 2: 1 }, 'every role played; doubles go to the roles with 2+ lines, most lines first');
+    const own = lineOwners(lineChar, cast);
+    assert.equal(own[6], null, 'a non-role keeps the original voice');
+    for (const p of players) assert.ok(own.includes(p), 'everyone has a line');
+    const zero = [0, 2, 5].map((i) => own[i]);
+    assert.notEqual(zero[0], zero[1], 'a shared character\'s lines alternate');
+    assert.equal(zero[0], zero[2]);
+  }
+  const solo = castPlayers(['a', 'b'], [0, 1, 2], lineChar);
+  assert.equal(new Set(Object.values(solo)).size, 2, 'no sharing when there are roles enough');
+  assert.deepEqual(lineOwners([0, 1, 0], { a: 0 }), ['a', null, 'a']);
+}
+
+// ---- 10 players on a 5-role scene ----
+{
+  const env = newEnv();
+  addScene(env, 2); // room for 4 only: never picked for 10
+  const five = addScene(env, 5);
+  const names = Array.from({ length: 10 }, (_, i) => 'P' + i);
+  const { code, ps } = await room(env, names);
+  let r = ok(await act(env, code, ps[0], 'start'));
+  assert.equal(r.state.round.sceneId, five, 'the only scene with room for 10 when sharing');
+  const round = r.state.round.no;
+  const per = {};
+  for (const c of Object.values(r.state.round.cast)) per[c] = (per[c] || 0) + 1;
+  assert.deepEqual(Object.values(per), [2, 2, 2, 2, 2], 'two players on each character');
+  const own = r.state.round.owner;
+  for (const p of ps) assert.equal(myLines(r.state, p).length, 1, 'each player says one of the two lines');
+  assert.equal(own[own.length - 1], null, 'the extra keeps the original voice');
+  noSecrets(env, code, r);
+  ok(await act(env, code, ps[0], 'go', { round }));
+  // Your partner's line is not yours
+  const p0 = myLines(r.state, ps[0])[0];
+  const mate = ps.find((p) => p !== ps[0] && r.state.round.cast[p.playerId] === r.state.round.cast[ps[0].playerId]);
+  assert.equal((await put(env, code, ps[0], round, myLines(r.state, mate)[0], 0)).status, 400, "a partner's line");
+  ok(await put(env, code, ps[0], round, p0, 0));
+  ok(await act(env, code, ps[0], 'submit', { round }));
+  // The partner leaves: their line goes back to the original voice
+  r = ok(await act(env, code, ps[0], 'kick', { target: mate.playerId }));
+  assert.equal(r.state.round.owner.filter((o) => o === mate.playerId).length, 0);
+  assert.equal(r.state.round.owner.filter((o) => o === null).length, 2, 'the extra and the line of the one who left');
+  for (const p of ps.slice(1)) if (p !== mate) { await recordAll(env, code, p); ok(await act(env, code, p, 'submit', { round })); }
+  r = await state(env, code, ps[1]);
+  assert.equal(r.state.phase, 'premiere');
+  assert.equal(r.state.round.actors.length, 9);
+}
+
+// ---- sharing only when no scene has a role for everyone ----
+{
+  const env = newEnv();
+  addScene(env, 2);
+  const three = addScene(env, 3);
+  const { code, ps } = await room(env, ['Ana', 'Bob', 'Cris']);
+  const r = ok(await act(env, code, ps[0], 'start'));
+  assert.equal(r.state.round.sceneId, three);
+  assert.equal(new Set(Object.values(r.state.round.cast)).size, 3, 'one character each');
+  const env2 = newEnv();
+  const two = addScene(env2, 2);
+  const x = await room(env2, ['Ana', 'Bob', 'Cris']);
+  const r2 = ok(await act(env2, x.code, x.ps[0], 'start'));
+  assert.equal(r2.state.round.sceneId, two, 'no 3-role scene: 3 players share a 2-role one');
+  assert.equal(new Set(Object.values(r2.state.round.cast)).size, 2);
 }
 
 console.log('All room tests passed.');

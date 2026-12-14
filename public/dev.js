@@ -37,7 +37,7 @@ if (id) open(id); else picker();
 // A random ready scene for N players (as the game picks), skipping the ones opened on this phone when it can.
 function randomBox() {
   const sel = h('select', { 'aria-label': 'Câți jucători' },
-    [2, 3, 4, 5, 6].map((n) => h('option', { value: String(n), selected: Number(lsGet(PLAYERS, 2)) === n }, `${n} jucători`)));
+    [2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => h('option', { value: String(n), selected: Number(lsGet(PLAYERS, 2)) === n }, `${n} jucători`)));
   const err = h('p', { class: 'bad small', hidden: true });
   const go = async () => {
     lsSet(PLAYERS, Number(sel.value));

@@ -47,6 +47,9 @@ assert.equal(median([1, 2, 3, 10]), 2.5);
   assert.deepEqual(voiceGates(lines, new Set([0, 1])).map((g) => g.map((x) => +x.toFixed(2))), [[2.98, 4.25], [9.88, 11.25]]);
   assert.deepEqual(voiceGates(lines, new Set([0])).map((g) => g.map((x) => +x.toFixed(2))), [[1.98, 4.25], [9.88, 11.25]], 'close gates merge');
   assert.deepEqual(voiceGates([{ c: 1, t0: 0.05, t1: 1 }], new Set([0]))[0][0], 0, 'never before 0');
+  // Two players share character 2: only line 2 is yours, so the original voice still says line 3
+  const mine = new Set([0, 1, 2]);
+  assert.deepEqual(voiceGates(lines, (l, i) => mine.has(i)).map((g) => g.map((x) => +x.toFixed(2))), [[9.88, 11.25]], 'per-line test');
 }
 
 

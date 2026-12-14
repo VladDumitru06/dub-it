@@ -542,8 +542,9 @@ let sceneId;
   assert.equal(r.status, 200);
   assert.equal(r.body.services[0].name, 'cloudflare');
   assert.equal(r.body.services[0].ready, true);
-  assert.equal((await call(env, 'POST', '/api/ai', { body: { test: 'nope' } })).status, 400);
-  const t = await call(env, 'POST', '/api/ai', { body: { test: 'cloudflare' } });
+  assert.equal((await call(env, 'POST', '/api/ai', { body: { test: 'cloudflare' } })).status, 401, 'testing a service needs the key');
+  assert.equal((await call(env, 'POST', '/api/ai', { headers: auth, body: { test: 'nope' } })).status, 400);
+  const t = await call(env, 'POST', '/api/ai', { headers: auth, body: { test: 'cloudflare' } });
   assert.equal(t.body.ok, true);
 }
 

@@ -11,6 +11,10 @@ on:
       - ".github/workflows/yt-probe.yml"
   workflow_dispatch:
 
+# The repo is public: jobs get a read-only GitHub token unless a job asks for more.
+permissions:
+  contents: read
+
 concurrency:
   group: deploy
   cancel-in-progress: false
@@ -45,7 +49,7 @@ jobs:
 
       # wrangler.toml brings the D1 database and R2 bucket bindings along.
       - name: Deploy (Pages)
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3 (pinned: this step gets the Cloudflare token)
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ env.CLOUDFLARE_ACCOUNT_ID }}

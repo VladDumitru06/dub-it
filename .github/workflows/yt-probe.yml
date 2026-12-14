@@ -11,6 +11,10 @@ on:
         required: false
         default: ""
 
+# The repo is public: jobs get a read-only GitHub token unless a job asks for more.
+permissions:
+  contents: read
+
 env:
   BGUTIL_VERSION: "2.0.2" # the pip plugin and the script it runs must be the same version
 
@@ -26,7 +30,7 @@ jobs:
           python-version: "3.12"
 
       # yt-dlp needs a JavaScript runtime for YouTube; Deno is the one it recommends. The plugin uses it too.
-      - uses: denoland/setup-deno@v2
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
 
@@ -104,7 +108,8 @@ jobs:
           set +e
           if [ -z "$YT_COOKIES" ]; then echo "skipped" > "$RUNNER_TEMP/5.log"; echo "-" > "$RUNNER_TEMP/5.rc"; exit 0; fi
           printf '%s\n' "$YT_COOKIES" > "$RUNNER_TEMP/cookies.txt"
-          yt-dlp -v --no-progress -f "bestaudio/best" -o "$RUNNER_TEMP/out/cookies.%(ext)s" \
+          # No -v here: the logs are public, and verbose output with cookies is best kept out of them.
+          yt-dlp --no-progress -f "bestaudio/best" -o "$RUNNER_TEMP/out/cookies.%(ext)s" \
             --cookies "$RUNNER_TEMP/cookies.txt" \
             --extractor-args "youtubepot-bgutilscript:server_home=$HOME/bgutil-ytdlp-pot-provider/server" \
             "$URL" > "$RUNNER_TEMP/5.log" 2>&1

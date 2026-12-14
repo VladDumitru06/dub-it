@@ -31,6 +31,10 @@ env:
   BGUTIL_VERSION: "2.0.2" # the token plugin's script; must match bgutil-ytdlp-pot-provider in requirements.txt
   SITE_URL: https://dub-it.pages.dev
 
+# The repo is public: jobs get a read-only GitHub token unless a job asks for more.
+permissions:
+  contents: read
+
 jobs:
   # Unit tests, then the job list: the pasted links, or clips found automatically (listing and searching YouTube
   # work from GitHub's servers without cookies). Then it downloads every job's audio itself, one video at a time
@@ -79,7 +83,7 @@ jobs:
           python -m compileall -q factory
           python -m unittest discover -s factory/tests -t factory
 
-      - uses: denoland/setup-deno@v2
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
 
@@ -97,7 +101,16 @@ jobs:
           runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=audio&per_page=30" --jq '.artifacts[] | select(.expired | not) | .workflow_run.id' | sort -ru)
           for run in $runs; do
             if gh run download "$run" -R "$GITHUB_REPOSITORY" -n audio -D "pool/$run" > /dev/null; then
-              cp -rn "pool/$run"/. prefetch/
+              if [ -f "pool/$run/audio.tar.enc" ]; then  # locked (see "Lock the audio")
+                mkdir -p "pool/$run/x"
+                if openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:FACTORY_KEY -in "pool/$run/audio.tar.enc" | tar -C "pool/$run/x" -xf -; then
+                  cp -rn "pool/$run/x"/. prefetch/
+                else
+                  echo "run $run: could not unlock its audio"
+                fi
+              else
+                cp -rn "pool/$run"/. prefetch/  # from before the repo went public
+              fi
             else
               echo "run $run: could not get its audio"
             fi
@@ -111,12 +124,21 @@ jobs:
           pip install -q "yt-dlp[default]" requests "bgutil-ytdlp-pot-provider==$BGUTIL_VERSION"
           python factory/factory.py plan --urls "$URLS" --runners "$RUNNERS" --minutes "$MINUTES"
 
+      # The repo is public, and anyone signed in to GitHub can download a public repo's artifacts: the audio is
+      # locked with FACTORY_KEY first (AES-256), so only this repo's jobs can open it.
+      - name: Lock the audio
+        if: always() && steps.plan.outputs.stored != '' && steps.plan.outputs.stored != '0'
+        run: |
+          mkdir -p locked
+          tar -C prefetch -cf - . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:FACTORY_KEY -out locked/audio.tar.enc
+          ls -la locked
+
       - name: Hand the audio to the runners (and to later runs)
         if: always() && steps.plan.outputs.stored != '' && steps.plan.outputs.stored != '0'
         uses: actions/upload-artifact@v4
         with:
           name: audio
-          path: prefetch
+          path: locked/audio.tar.enc
           retention-days: 3
           compression-level: 0
 
@@ -150,19 +172,29 @@ jobs:
         continue-on-error: true
         with:
           name: audio
-          path: prefetch
+          path: locked
+
+      - name: Unlock the audio
+        run: |
+          mkdir -p prefetch
+          if [ -f locked/audio.tar.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:FACTORY_KEY -in locked/audio.tar.enc | tar -C prefetch -xf - \
+              || echo "::warning::Could not unlock the plan job's audio: the runner downloads the videos itself."
+          fi
+          rm -rf locked
+          echo "videos from the plan job: $(ls prefetch | wc -l)"
 
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           enable-cache: true
           cache-dependency-glob: factory/requirements.txt
 
       # yt-dlp needs a JavaScript runtime for YouTube, and the token plugin runs its script with it.
-      - uses: denoland/setup-deno@v2
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
 

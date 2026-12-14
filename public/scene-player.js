@@ -63,6 +63,33 @@ export function voiceGates(lines, voiced, before = 0.12, after = 0.25) {
   return out;
 }
 
+// A take covers the scene from TAKE_LEAD before its line to TAKE_TAIL after it (the recorder's window), moved by
+// its auto-align shift. It is cut where the same character's next take starts, so two takes never overlap.
+export const TAKE_LEAD = 0.4;
+export const TAKE_TAIL = 1.0;
+export const TAKE_FADE = 0.03;
+export function takeSpans(lines, takes) {
+  const out = [];
+  const lastOf = new Map(); // character → the index in out of its latest take
+  const idx = Object.keys(takes || {}).map(Number).filter((i) => lines[i] && takes[i] && takes[i].buffer).sort((a, b) => lines[a].t0 - lines[b].t0);
+  for (const i of idx) {
+    const l = lines[i];
+    const t = takes[i];
+    const start = l.t0 - TAKE_LEAD + (t.shift || 0);
+    const span = { line: i, start, end: start + t.buffer.duration, gain: t.gain ?? 1 };
+    const prev = lastOf.get(l.c);
+    if (prev !== undefined && out[prev].end > start) out[prev].end = Math.max(out[prev].start, start);
+    lastOf.set(l.c, out.length);
+    out.push(span);
+  }
+  return out.filter((s) => s.end - s.start > 0.05);
+}
+
+// Background level windows [a, b, level] (e.g. turned down while the mic is on), merged and sorted.
+export function duckWindows(duck) {
+  return (duck || []).filter((d) => d && d[1] > d[0]).map((d) => [d[0], d[1], Math.max(0, Math.min(1, d[2]))]).sort((x, y) => x[0] - y[0]);
+}
+
 // Casting: `players` different roles picked at random (the characters players dub). Every other character, the
 // roles left over and the extras, keeps its original voice. Null when the scene has fewer roles than players.
 export function castRoles(chars, players, rand = Math.random) {
@@ -99,6 +126,14 @@ function silentWavUrl() {
   return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
 }
 
+// The Audio Session type (iPhone): 'playback' normally, 'play-and-record' while the record screen has the mic open.
+// unlock() sets it on every play, so it must not undo the recorder's choice.
+let sessionType = 'playback';
+export function setAudioSession(type) {
+  sessionType = type;
+  try { if (typeof navigator !== 'undefined' && navigator.audioSession) navigator.audioSession.type = type; } catch { /* ignore */ }
+}
+
 // Call inside a tap. iPhones mute Web Audio when the ringer switch is off, unless the page says it plays media
 // (Audio Session API) or an <audio> element is playing (the old trick, as in Backwards' Snd.unlock).
 export function unlock() {
@@ -111,7 +146,7 @@ export function unlock() {
     s.start(0);
   } catch { /* ignore */ }
   try {
-    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    if (navigator.audioSession) navigator.audioSession.type = sessionType;
     else if (!silentEl && /iP(hone|ad|od)|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document) {
       silentEl = new Audio(silentWavUrl());
       silentEl.loop = true;
@@ -151,7 +186,7 @@ export class ScenePlayer {
 
   constructor(el, scene, opts = {}) {
     this.scene = scene;
-    this.opts = { sound: 'dub', voiced: null, nudgeMs: 0, subtitles: { lang: 'orig', highlightChar: -1 }, ...opts };
+    this.opts = { sound: 'dub', voiced: null, takes: null, duck: null, silent: false, nudgeMs: 0, subtitles: { lang: 'orig', highlightChar: -1 }, ...opts };
     this.el = el;
     el.classList.add('sp');
     el.innerHTML = '<div class="sp-video"><div class="sp-yt"></div><button type="button" class="sp-tap" hidden>▶ Atinge video-ul ca să pornească scena</button></div><div class="sp-subs" aria-live="off"></div>';
@@ -184,6 +219,7 @@ export class ScenePlayer {
     this.voice = voice;
     const c = audioContext();
     this.master = c.createGain();
+    this.master.gain.value = this.opts.silent ? 0 : 1; // ?test: everything muted
     this.master.connect(c.destination);
     this.bgGain = c.createGain();
     this.bgGain.gain.value = this.scene.bgGain || 1;
@@ -197,10 +233,18 @@ export class ScenePlayer {
 
   setOptions(o) {
     this.opts = { ...this.opts, ...o, subtitles: { ...this.opts.subtitles, ...(o.subtitles || {}) } };
+    if ('silent' in o && this.master) this.master.gain.value = o.silent ? 0 : 1;
   }
 
   // Scene time (s) → video time, and the other way.
   get duration() { return this.scene.duration; }
+
+  // Where the scene is now (s), from the video's clock; null before it started.
+  now() { return this._videoNow(); }
+
+  // The AudioContext time at which scene time `t` is heard, from the last time the sound started (kept after a
+  // stop, so the recorder can cut its take afterwards). Null before any sound played.
+  ctxAt(t) { return this.lastMap ? this.lastMap.ctxStart + (t - this.lastMap.offset) : null; }
 
   // Starts playing [from, to] of the scene. Call it inside a tap.
   play(from = 0, to = this.duration) {
@@ -212,7 +256,7 @@ export class ScenePlayer {
     this.drift.reset();
     this.lastDrift = null;
     const p = this.player;
-    if (this.opts.sound === 'original') { p.unMute(); p.setVolume(100); } else p.mute();
+    if (this.opts.sound === 'original' && !this.opts.silent) { p.unMute(); p.setVolume(100); } else p.mute();
     p.seekTo(this.scene.start + this.range.from, true);
     p.playVideo();
     this._log(`▶ ${this.opts.sound === 'original' ? 'original' : 'dublat'} de la ${this.range.from.toFixed(1)} s`);
@@ -372,7 +416,42 @@ export class ScenePlayer {
       }
       start(this.voice, this.voiceGain);
     }
+    // The background turned down in the duck windows (40 ms ramps).
+    const base = this.scene.bgGain || 1;
+    const bg = this.bgGain.gain;
+    bg.cancelScheduledValues(0);
+    bg.setValueAtTime(base, c.currentTime);
+    for (const [a, b, level] of duckWindows(this.opts.duck)) {
+      if (b <= offset) continue;
+      const t0 = ctxStart + (a - offset);
+      const t1 = ctxStart + (b - offset);
+      if (t0 <= ctxStart) bg.setValueAtTime(base * level, ctxStart);
+      else { bg.setValueAtTime(base, t0); bg.linearRampToValueAtTime(base * level, t0 + 0.04); }
+      bg.setValueAtTime(base * level, Math.max(t1 - 0.04, ctxStart));
+      bg.linearRampToValueAtTime(base, t1);
+    }
+    // The players' takes, each through its own gain with short fades.
+    for (const sp of takeSpans(this.scene.lines, this.opts.takes)) {
+      if (sp.end <= offset) continue;
+      const buffer = this.opts.takes[sp.line].buffer;
+      const g = c.createGain();
+      g.connect(this.master);
+      const at = ctxStart + Math.max(0, sp.start - offset);
+      const from = Math.max(0, offset - sp.start);
+      const stopAt = ctxStart + (sp.end - offset);
+      if (from > 0) g.gain.setValueAtTime(sp.gain, at);
+      else { g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(sp.gain, at + TAKE_FADE); }
+      g.gain.setValueAtTime(sp.gain, Math.max(at, stopAt - TAKE_FADE));
+      g.gain.linearRampToValueAtTime(0, stopAt);
+      const s = c.createBufferSource();
+      s.buffer = buffer;
+      s.connect(g);
+      s.start(at, from);
+      s.stop(stopAt + 0.01);
+      sources.push(s);
+    }
     this._audio = { ctxStart, offset, sources };
+    this.lastMap = { ctxStart, offset };
     this._log(`sunet pornit la ${offset.toFixed(2)} s`);
   }
 
@@ -381,6 +460,7 @@ export class ScenePlayer {
     for (const s of this._audio.sources) { try { s.stop(); s.disconnect(); } catch { /* already stopped */ } }
     this._audio = null;
     try { this.voiceGain.gain.cancelScheduledValues(0); this.voiceGain.gain.value = 0; } catch { /* ignore */ }
+    try { this.bgGain.gain.cancelScheduledValues(0); this.bgGain.gain.value = this.scene.bgGain || 1; } catch { /* ignore */ }
   }
 
   // ---- what the page shows ----
